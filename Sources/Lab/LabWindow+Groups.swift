@@ -123,9 +123,7 @@ final class GroupRegistryPanel: NSStackView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        timer?.invalidate(); timer = nil
-        guard window != nil, registry != nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+        if registry != nil { repoll(&timer, while: self) { [weak self] in self?.refresh() } }
     }
 
     // MARK: list
@@ -173,13 +171,13 @@ final class GroupRegistryPanel: NSStackView {
         picker.select(item)
         selectedGroup = groupID
         lastActionText = ""
-        refresh()
+        showDetail()
     }
 
     @objc private func pickerChanged() {
         selectedGroup = picker.selectedItem?.representedObject as? String
         lastActionText = ""
-        refresh()
+        showDetail()
     }
 
     /// Arms the selected group as the exact selection (read-only; same as a brain pick).
@@ -204,7 +202,8 @@ final class GroupRegistryPanel: NSStackView {
 
     // MARK: detail
 
-    func refresh() {
+    /// The group's static description; it changes only with the selection.
+    private func showDetail() {
         guard let registry, let id = selectedGroup, let def = registry.definition(id) else { return }
         let status = registry.status(id)
         let n = def.membership.rootIDs.count
@@ -233,10 +232,17 @@ final class GroupRegistryPanel: NSStackView {
         rootsLabel.stringValue = n == 0 ? L("Root IDs: none", "root ID: 없음")
             : String(format: L("Root IDs (first %d of %d):", "root ID (%d / %d개 표시):"), shown.count, n) + "\n" + shown.joined(separator: "  ")
             + (n > shown.count ? "\n" + String(format: L("… +%d more — use “Copy all root IDs”", "… 외 %d개 — ‘root ID 전체 복사’ 사용"), n - shown.count) : "")
+        copyButton.isEnabled = n > 0
+        refresh()
+    }
 
+    /// The live part (armed selection, last action), polled by the timer.
+    func refresh() {
+        guard let registry, let id = selectedGroup, registry.definition(id) != nil else { return }
         let limit = coordinator?.sim?.observer.limit ?? ObservationCapability.exactSelectionLimit
         var obs: String
-        switch registry.observability(id, limit: limit) {
+        let observability = registry.observability(id, limit: limit)
+        switch observability {
         case .exact(let m)?: obs = String(format: L("Exact observation available (%d ≤ %d). “Observe exactly” arms these neurons read-only; the numbers appear in “Selected neurons” above.",
                                                    "정확 관측 가능 (%d ≤ %d). ‘정확 관측 시작’은 이 뉴런들을 읽기 전용으로 고르며, 수치는 위 ‘선택한 뉴런’에 나옵니다."), m, limit)
         case .overLimit(let m, let l)?: obs = String(format: L("Exact observation unavailable (%d > %d). No subset is observed in its place.",
@@ -244,15 +250,12 @@ final class GroupRegistryPanel: NSStackView {
         case .unsupported(let r)?: obs = L("Exact observation unsupported: ", "정확 관측 지원 안 함: ") + r.localized
         case nil: obs = ""
         }
-        if let sel = coordinator?.sim?.observer.selection(), !sel.isEmpty {
-            let covered = registry.groups(fullyCoveredBy: sel.neurons)
-            if covered.contains(where: { $0.groupID == id }) {
-                obs += "\n" + L("The armed selection already covers this whole group.", "지금 고른 정확 관측 선택이 이 그룹 전체를 포함합니다.")
-            }
+        if let sel = coordinator?.sim?.observer.selection(), !sel.isEmpty,
+           let members = registry.members(id), !members.isEmpty, members.allSatisfy(Set(sel.neurons).contains) {
+            obs += "\n" + L("The armed selection already covers this whole group.", "지금 고른 정확 관측 선택이 이 그룹 전체를 포함합니다.")
         }
         if !lastActionText.isEmpty { obs += "\n" + lastActionText }
-        statusLabel.stringValue = obs
-        observeButton.isEnabled = registry.observability(id, limit: limit)?.canArm ?? false
-        copyButton.isEnabled = n > 0
+        setStatus(statusLabel, obs)
+        observeButton.isEnabled = observability?.canArm ?? false
     }
 }

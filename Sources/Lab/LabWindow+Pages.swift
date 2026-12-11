@@ -2,24 +2,6 @@ import Cocoa
 import SceneKit
 
 extension LabWindowController {
-    func addPopupItems(_ popup: NSPopUpButton, _ items: [(String, String)]) {
-        popup.removeAllItems()
-        for (title, value) in items {
-            popup.addItem(withTitle: title)
-            popup.lastItem?.representedObject = value
-        }
-    }
-
-    func selectedValue(_ popup: NSPopUpButton, fallback: String) -> String {
-        (popup.selectedItem?.representedObject as? String) ?? fallback
-    }
-
-    func selectPopupValue(_ popup: NSPopUpButton, _ value: String) {
-        if let item = popup.itemArray.first(where: { ($0.representedObject as? String) == value }) {
-            popup.select(item)
-        }
-    }
-
     func button(_ title: String, _ selector: Selector) -> NSButton {
         let b = NSButton(title: title, target: self, action: selector)
         b.bezelStyle = .rounded
@@ -40,14 +22,10 @@ extension LabWindowController {
     func worldPage() -> NSViewController {
         objectID.placeholderString = L("auto", "자동")
         constrainSize(objectID, width: 120)
-        _ = LabForm.status(worldObjectStatusLabel)
-        _ = LabForm.status(worldCapacityLabel, mono: true)
-        _ = LabForm.status(playerInputStatusLabel)
+        [worldObjectStatusLabel, playerInputStatusLabel, toyTargetLabel, gunStatusLabel].forEach { _ = LabForm.status($0) }
+        [worldCapacityLabel, objectListLabel].forEach { _ = LabForm.status($0, mono: true) }
         configurePlayerKeyPopups()
         configureLookSensitivitySlider()
-        _ = LabForm.status(toyTargetLabel)
-        _ = LabForm.status(objectListLabel, mono: true)
-        _ = LabForm.status(gunStatusLabel)
         [objectX, objectY, objectZ, objectSize, objectSpeed, objectEndDistance,
          driveSpeed, driveDistance].forEach { _ = LabForm.number($0) }
         driveButton = button(L("Drive", "주행"), #selector(driveSelectedCar))
@@ -241,22 +219,22 @@ extension LabWindowController {
 
     /// Refreshes the exact-observation readout (called from `refresh()`).
     func updateBrainObservation() {
-        guard let (info, last1s) = coordinator.brainObservation(windowMs: 1000) else {
-            brainSelectionLabel.stringValue = L("The brain model is not loaded.", "뇌 모델을 불러오지 않았습니다.")
-            brainObservationLabel.stringValue = ""
+        guard let (info, observations) = coordinator.brainObservations(windowsMs: [1000, nil]) else {
+            setStatus(brainSelectionLabel, L("The brain model is not loaded.", "뇌 모델을 불러오지 않았습니다."))
+            setStatus(brainObservationLabel, "")
             return
         }
         if let pending = coordinator.sim?.observer.pending() {
-            brainSelectionLabel.stringValue = pending.isEmpty
+            setStatus(brainSelectionLabel, pending.isEmpty
                 ? L("Clearing the selection — applies when the simulation runs.", "선택 해제 대기 — 시뮬레이션이 돌면 적용됩니다.")
-                : "◎ \(pending) — " + L("queued; exact observation starts when the simulation runs (paused now?)", "대기 중; 시뮬레이션이 돌면 정확 관측을 시작합니다 (지금 일시 정지?)")
-            brainObservationLabel.stringValue = ""
+                : "◎ \(pending) — " + L("queued; exact observation starts when the simulation runs (paused now?)", "대기 중; 시뮬레이션이 돌면 정확 관측을 시작합니다 (지금 일시 정지?)"))
+            setStatus(brainObservationLabel, "")
             return
         }
         guard !info.isEmpty else {
-            brainSelectionLabel.stringValue = L("Nothing selected — click the brain above.", "선택 없음 — 위 뇌를 클릭하세요.")
-            brainObservationLabel.stringValue = String(format: L("exact limit %d neurons · retained %d ms", "정확 관측 한도 뉴런 %d개 · 보관 %d ms"),
-                                                       ObservationCapability.exactSelectionLimit, ObservationCapability.retainedTicks)
+            setStatus(brainSelectionLabel, L("Nothing selected — click the brain above.", "선택 없음 — 위 뇌를 클릭하세요."))
+            setStatus(brainObservationLabel, String(format: L("exact limit %d neurons · retained %d ms", "정확 관측 한도 뉴런 %d개 · 보관 %d ms"),
+                                                       ObservationCapability.exactSelectionLimit, ObservationCapability.retainedTicks))
             return
         }
         let name = coordinator.sim?.groupRegistry.relabel(info.name) ?? info.name
@@ -268,8 +246,7 @@ extension LabWindowController {
         if let first = info.neurons.first, let label = brainController?.neuronLabel(first) {
             head += "\n" + L("nearest: ", "가장 가까운 뉴런: ") + label
         }
-        brainSelectionLabel.stringValue = head
-        let all = coordinator.brainObservation(windowMs: nil)?.1
+        setStatus(brainSelectionLabel, head)
         func line(_ title: String, _ o: NeuralObservation?) -> String {
             guard let o else { return title + L(": no simulated step yet", ": 아직 계산된 단계 없음") }
             let rate = o.rateHzPerNeuron.map { String(format: "%.2f Hz/%@", $0, L("neuron", "뉴런")) } ?? "—"
@@ -278,9 +255,9 @@ extension LabWindowController {
             if o.droppedSamples > 0 { t += String(format: L(" · %d ms missing", " · %d ms 빠짐"), o.droppedSamples) }
             return t + " · " + o.source.rawValue + "/" + o.validity.rawValue
         }
-        brainObservationLabel.stringValue = line(L("last 1 s", "최근 1초"), last1s) + "\n"
-            + line(L("retained", "보관 전체"), all) + "\n"
-            + String(format: L("epoch %d · selection #%d", "epoch %d · 선택 #%d"), info.brainEpoch, info.selectionID)
+        setStatus(brainObservationLabel, line(L("last 1 s", "최근 1초"), observations[0]) + "\n"
+            + line(L("retained", "보관 전체"), observations[1]) + "\n"
+            + String(format: L("epoch %d · selection #%d", "epoch %d · 선택 #%d"), info.brainEpoch, info.selectionID))
     }
 
     func updateBrainRoleDescription() {

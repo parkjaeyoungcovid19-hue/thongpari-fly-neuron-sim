@@ -220,12 +220,15 @@ class Brain:
             "sensory": (0, 0.004),
             "sensory_ascending": (0, 0.006),
         }
+        # Plain lists: per-element memmap indexing dominated this loop.
+        super_names = connectome.tables["superClasses"]
+        cell_names = connectome.tables["cellTypes"]
+        roles, sides = connectome.role.tolist(), connectome.side.tolist()
+        super_class, cell_type = connectome.superClass.tolist(), connectome.cellType.tolist()
+        row_start = connectome.rowStart.tolist()
         for i in range(n):
-            lo, hi = ranges.get(
-                connectome.tables["superClasses"][connectome.superClass[i]],
-                (0.019, 0.043),
-            )
-            r, left = connectome.role[i], connectome.side[i] == 1
+            lo, hi = ranges.get(super_names[super_class[i]], (0.019, 0.043))
+            r, left = roles[i], sides[i] == 1
             if r in (1, 2):
                 lo, hi = 0.008, 0.028
                 self.groups[i], self.kind[i] = 1, 1 if left else 2
@@ -247,14 +250,14 @@ class Brain:
                 self.seed, U(0x51ED2701), i
             )
             if not self.groups[i]:
-                name = connectome.tables["cellTypes"][connectome.cellType[i]]
-                if name in ("ORN_DM1", "ORN_VA2") and connectome.side[i] in (1, 2):
+                name = cell_names[cell_type[i]]
+                if name in ("ORN_DM1", "ORN_VA2") and sides[i] in (1, 2):
                     self.groups[i] = 9 if left else 10
                 elif name == "TRN_VP2":
                     self.groups[i] = 11
                 elif name in ("TRN_VP3a", "TRN_VP3b"):
                     self.groups[i] = 12
-                elif connectome.rowStart[i + 1] > connectome.rowStart[i]:
+                elif row_start[i + 1] > row_start[i]:
                     if name.startswith("JO-C"):
                         self.groups[i] = 13
                     elif name.startswith("JO-E"):
@@ -265,6 +268,9 @@ class Brain:
             np.float32
         )
         self.sizes[0] = n
+        # groups and roles are fixed from here on; sensory() reuses these.
+        self.group_indices = [np.flatnonzero(self.groups == g) for g in range(16)]
+        self.touch_indices = np.flatnonzero(connectome.role == 11)
         # Match MetalShared's adaptive fixed-point scale and overflow bound.
         row_gain = F(0.0032) * np.where(connectome.nt >= 4, F(0.5), F(1)).astype(
             np.float32
@@ -355,25 +361,25 @@ class Brain:
         body = body or {}
         for g, key in ((9, "odor_left"), (10, "odor_right"), (15, "taste_sugar")):
             value = min(1, max(0, body.get(key, 0)))
-            ext[self.groups == g] = F(
+            ext[self.group_indices[g]] = F(
                 (0.12 if g == 15 else 0.06) * math.sqrt(math.sqrt(value))
             )
         temperature = world.get("temperature", {})
         if temperature.get("mode") == "flywire_sensory":
             t = temperature.get("celsius", 25)
-            ext[self.groups == 11] = F(0.06 * min(1, max(0, (t - 25) / 10)))
-            ext[self.groups == 12] = F(0.06 * min(1, max(0, (25 - t) / 10)))
+            ext[self.group_indices[11]] = F(0.06 * min(1, max(0, (t - 25) / 10)))
+            ext[self.group_indices[12]] = F(0.06 * min(1, max(0, (25 - t) / 10)))
         if body.get("wind_sensory"):
             strength = min(1, max(0, body.get("wind_strength", 0)))
             opponent = math.cos(
                 math.radians(body.get("wind_direction_deg", 0))
                 - body.get("heading_rad", 0)
             )
-            ext[self.groups == 13] = F(0.055 * strength * (0.5 + 0.5 * opponent))
-            ext[self.groups == 14] = F(0.055 * strength * (0.5 - 0.5 * opponent))
+            ext[self.group_indices[13]] = F(0.055 * strength * (0.5 + 0.5 * opponent))
+            ext[self.group_indices[14]] = F(0.055 * strength * (0.5 - 0.5 * opponent))
         touch = min(1, max(0, body.get("touch_strength", 0)))
         if body.get("touch_sensory") and touch > 0:
-            ext[self.c.role == 11] = F(0.02 + 0.18 * touch)
+            ext[self.touch_indices] = F(0.02 + 0.18 * touch)
         gait = max(
             min(1, abs(body.get("vx", 0)) / 0.03),
             min(1, abs(body.get("yaw_rate", 0)) / 4),
@@ -394,6 +400,7 @@ class Brain:
     def step(self, milliseconds=20, body=None, world=None):
         ext, drives = self.sensory(body, world or {})
         self.gf = False
+        current = None
         for _ in range(milliseconds):
             self.ms += 1
             if self.ms >= self.burst_next:
@@ -404,10 +411,14 @@ class Brain:
                     + 15000
                     + int(draw(self.seed, U(0x7A3B9F11), self.burst_counter) * F(25001))
                 )
-            current = ext.copy() if self.stimuli else ext
-            self.stimuli = [s for s in self.stimuli if self.ms < s[2]]
-            for indices, strength, _ in self.stimuli:
-                current[indices] += strength
+            # Rebuild the stimulus-injected input only when the active set
+            # changes; tick() only reads it, so reuse is bit-identical.
+            active = [s for s in self.stimuli if self.ms < s[2]]
+            if current is None or len(active) != len(self.stimuli):
+                current = ext.copy() if active else ext
+                for indices, strength, _ in active:
+                    current[indices] += strength
+            self.stimuli = active
             probability = F(0.03 if self.ms < self.burst_until else 0.005)
             self.spikes, hist = tick(
                 self.v,

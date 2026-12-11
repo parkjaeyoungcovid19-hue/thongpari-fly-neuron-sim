@@ -92,12 +92,9 @@ final class EnvironmentPanel: NSObject {
             label.alignment = .right
             constrainSize(label, width: 40)
         }
-        temperatureMode.removeAllItems()
-        for mode in ["flywire_sensory", "environment_only", "modeled_physiology"] {
-            temperatureMode.addItem(withTitle: EnvironmentWords.temperatureMode(mode))
-            temperatureMode.lastItem?.representedObject = mode
-        }
-        select(temperatureMode, localTemperature.mode)
+        addPopupItems(temperatureMode, ["flywire_sensory", "environment_only", "modeled_physiology"]
+            .map { (EnvironmentWords.temperatureMode($0), $0) })
+        selectPopupValue(temperatureMode, localTemperature.mode)
         windDirectionDial.sliderType = .circular
         windDirectionDial.setAccessibilityLabel(L("Wind direction dial", "바람 방향 다이얼"))
         windDirectionDial.toolTip = L("Points where the wind blows, seen from above: right = +X, up = +Y",
@@ -292,7 +289,7 @@ final class EnvironmentPanel: NSObject {
         let mode = temperature?.mode ?? localTemperature.mode
         follow(temperatureSlider, "temperature.celsius") { temperatureSlider.doubleValue = celsius }
         follow(temperatureField, "temperature.celsius") { temperatureField.doubleValue = celsius }
-        follow(temperatureMode, "temperature.mode") { select(temperatureMode, mode) }
+        follow(temperatureMode, "temperature.mode") { selectPopupValue(temperatureMode, mode) }
         if let wind {
             if wind.strength > 0 {
                 follow(windStrengthSlider, "wind.strength") { windStrengthSlider.doubleValue = wind.strength }
@@ -318,17 +315,17 @@ final class EnvironmentPanel: NSObject {
     private func render() {
         let applied = L("Applied: ", "적용됨: ")
         if let tp = temperature {
-            temperatureApplied.stringValue = applied + String(format: "%.1f °C · ", tp.celsius) + EnvironmentWords.temperatureMode(tp.mode)
+            setStatus(temperatureApplied, applied + String(format: "%.1f °C · ", tp.celsius) + EnvironmentWords.temperatureMode(tp.mode)
                 + pendingText(["temperature.celsius", "temperature.mode"]) { pid, v in
                     if case .number(let c) = v, pid == "temperature.celsius" { return String(format: "%.1f °C", c) }
                     if case .choice(let m) = v { return EnvironmentWords.temperatureMode(m) }
                     return ""
-                }
+                })
         } else if backend {
-            temperatureApplied.stringValue = L("Waiting for the simulator's applied value…", "시뮬레이터의 적용값을 기다리는 중…")
+            setStatus(temperatureApplied, L("Waiting for the simulator's applied value…", "시뮬레이터의 적용값을 기다리는 중…"))
         } else {
-            temperatureApplied.stringValue = applied + String(format: "%.1f °C · ", localTemperature.celsius)
-                + EnvironmentWords.temperatureMode(localTemperature.mode) + L(" (brain only, no physics simulator)", " (뇌 쪽만, 물리 시뮬레이터 없음)")
+            setStatus(temperatureApplied, applied + String(format: "%.1f °C · ", localTemperature.celsius)
+                + EnvironmentWords.temperatureMode(localTemperature.mode) + L(" (brain only, no physics simulator)", " (뇌 쪽만, 물리 시뮬레이터 없음)"))
         }
         if let w = wind {
             let state: String
@@ -337,7 +334,7 @@ final class EnvironmentPanel: NSObject {
             else { state = String(format: L("puff, %.0f ms left", "한 번 불기, %.0f ms 남음"), w.remainingMS ?? 0) }
             let flags = [w.physicalEnabled ? L("pushes body", "몸 밀기") : nil,
                          w.sensoryEnabled ? L("antenna sense", "더듬이 감각") : nil].compactMap { $0 }
-            windApplied.stringValue = applied + String(format: L("strength %.2f · toward %.0f° · ", "세기 %.2f · 방향 %.0f° · "), w.strength, w.directionDeg)
+            setStatus(windApplied, applied + String(format: L("strength %.2f · toward %.0f° · ", "세기 %.2f · 방향 %.0f° · "), w.strength, w.directionDeg)
                 + state + " · " + (flags.isEmpty ? L("no effect enabled", "효과 모두 꺼짐") : flags.joined(separator: ", "))
                 + pendingText(["wind.strength", "wind.direction_deg", "wind.physical", "wind.sensory"]) { pid, v in
                     switch (pid, v) {
@@ -346,24 +343,24 @@ final class EnvironmentPanel: NSObject {
                     case (_, .boolean(let b)): return (pid == "wind.physical" ? L("push ", "몸 밀기 ") : L("sense ", "감각 ")) + (b ? L("on", "켬") : L("off", "끔"))
                     default: return ""
                     }
-                }
+                })
         } else {
-            windApplied.stringValue = backend ? L("Waiting for the simulator's applied value…", "시뮬레이터의 적용값을 기다리는 중…")
-                : L("Wind needs the physics simulator.", "바람은 물리 시뮬레이터가 있어야 합니다.")
+            setStatus(windApplied, backend ? L("Waiting for the simulator's applied value…", "시뮬레이터의 적용값을 기다리는 중…")
+                : L("Wind needs the physics simulator.", "바람은 물리 시뮬레이터가 있어야 합니다."))
         }
         if let e = eyes {
             func eye(_ enabled: Bool, _ mask: Double) -> String {
                 enabled ? String(format: L("%.0f%% covered", "%.0f%% 가림"), mask * 100) : L("disabled", "꺼짐")
             }
-            lightApplied.stringValue = applied + L("left eye ", "왼쪽 눈 ") + eye(e.leftEnabled, e.leftMask)
+            setStatus(lightApplied, applied + L("left eye ", "왼쪽 눈 ") + eye(e.leftEnabled, e.leftMask)
                 + L(" · right eye ", " · 오른쪽 눈 ") + eye(e.rightEnabled, e.rightMask)
                 + pendingText(["eyes.left_mask", "eyes.right_mask"]) { pid, v in
                     guard case .number(let m) = v else { return "" }
                     return (pid == "eyes.left_mask" ? L("left ", "왼쪽 ") : L("right ", "오른쪽 ")) + String(format: "%.0f%%", m * 100)
-                }
+                })
         } else {
-            lightApplied.stringValue = backend ? L("Waiting for the simulator's applied value…", "시뮬레이터의 적용값을 기다리는 중…")
-                : L("Eye covers need the physics simulator.", "눈 가리기는 물리 시뮬레이터가 있어야 합니다.")
+            setStatus(lightApplied, backend ? L("Waiting for the simulator's applied value…", "시뮬레이터의 적용값을 기다리는 중…")
+                : L("Eye covers need the physics simulator.", "눈 가리기는 물리 시뮬레이터가 있어야 합니다."))
         }
         let windControls = backend && wind != nil
         [windStrengthSlider, windStrengthField, windDirectionDial, windDirectionField, windPhysical,
@@ -407,9 +404,8 @@ final class EnvironmentPanel: NSObject {
             } else if let pid = queue.messagePropertyID, Self.section(pid) == section {
                 (text, error) = (queue.message, queue.isError)
             }
-            label.stringValue = text
+            setStatus(label, text, error ? .systemRed : .secondaryLabelColor)
             label.isHidden = text.isEmpty
-            label.textColor = error ? .systemRed : .secondaryLabelColor
         }
     }
 
@@ -451,25 +447,20 @@ final class EnvironmentPanel: NSObject {
         lines.append(String(format: L("Food  odor L %.3f / R %.3f · nearest %@ · taste sugar %.2f · ORN %.1f / %.1f Hz",
                                       "먹이  냄새 왼 %.3f / 오 %.3f · 가장 가까운 먹이 %@ · 맛(당) %.2f · 후각 뉴런 %.1f / %.1f Hz"),
                             t.bodyOdorL, t.bodyOdorR, nearest, t.bodyTasteSugar, t.rateFoodOdorL, t.rateFoodOdorR))
-        sample.stringValue = lines.joined(separator: "\n")
-        sample.textColor = body == nil ? .systemOrange : .secondaryLabelColor
+        setStatus(sample, lines.joined(separator: "\n"), body == nil ? .systemOrange : .secondaryLabelColor)
 
         let objects = state?.authoritativeObjects ?? []
         let foods = objects.filter { $0.shape == "food" }
         let capacity = state?.authoritativeSlotCapacity?["food"]
         let names = foods.map { $0.foodVariant.map(LabToy.foodName) ?? $0.id }
-        foodSummary.stringValue = (capacity.map { L("Food \(foods.count) of \($0)", "먹이 \(foods.count)/\($0)개") }
+        setStatus(foodSummary, (capacity.map { L("Food \(foods.count) of \($0)", "먹이 \(foods.count)/\($0)개") }
                                    ?? L("Food \(foods.count)", "먹이 \(foods.count)개"))
-            + (names.isEmpty ? "" : " — " + names.joined(separator: ", "))
+            + (names.isEmpty ? "" : " — " + names.joined(separator: ", ")))
     }
 
     private func showMaskValues() {
-        leftMaskValue.stringValue = String(format: "%.0f%%", leftMaskSlider.doubleValue * 100)
-        rightMaskValue.stringValue = String(format: "%.0f%%", rightMaskSlider.doubleValue * 100)
-    }
-
-    private func select(_ popup: NSPopUpButton, _ value: String) {
-        if let item = popup.itemArray.first(where: { ($0.representedObject as? String) == value }) { popup.select(item) }
+        setStatus(leftMaskValue, String(format: "%.0f%%", leftMaskSlider.doubleValue * 100))
+        setStatus(rightMaskValue, String(format: "%.0f%%", rightMaskSlider.doubleValue * 100))
     }
 }
 

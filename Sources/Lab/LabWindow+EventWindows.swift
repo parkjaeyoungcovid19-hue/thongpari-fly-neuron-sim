@@ -172,10 +172,8 @@ final class EventWindowsLabel: NSTextField {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        timer?.invalidate(); timer = nil
-        guard window != nil else { return }
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+        if window != nil { refresh() }
+        repoll(&timer, while: self) { [weak self] in self?.refresh() }
     }
 
     deinit { timer?.invalidate() }

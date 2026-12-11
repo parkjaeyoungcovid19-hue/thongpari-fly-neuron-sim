@@ -259,10 +259,9 @@ extension LabTelemetry {
         ("mn9_hz", "%.5f", { $0.rateMN9 })
     ]
     static let csvHeader = csvColumns.map(\.name).joined(separator: ",") + "\n"
+    private static let csvFormat = csvColumns.map(\.format).joined(separator: ",") + "\n"
     var csvLine: String {
-        let values = Self.csvColumns.map { $0.value(self) }
-        assert(values.count == Self.csvColumns.count)
-        return String(format: Self.csvColumns.map(\.format).joined(separator: ",") + "\n", arguments: values)
+        String(format: Self.csvFormat, arguments: Self.csvColumns.map { $0.value(self) })
     }
 
 }

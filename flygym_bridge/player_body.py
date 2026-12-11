@@ -82,6 +82,12 @@ def _unit_quat_xyzw(value):
     return [v / mag for v in q]
 
 
+def quat_xyzw_forward(q):
+    """Rotate the +X look axis by an xyzw quaternion (not renormalized)."""
+    x, y, z, w = q
+    return [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)]
+
+
 class PlayerBody:
     """One bounded participant actor with a single visual/collision pose source."""
 

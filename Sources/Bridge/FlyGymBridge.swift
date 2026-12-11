@@ -65,6 +65,7 @@ final class FlyGymBridge {
     static var onOutboundForTesting: (() -> Void)?
     #endif
     private let encoder = JSONEncoder()
+    private let inboundDecoder = JSONDecoder()   // receive path; decode() keeps no per-call state
     private let encoderLock = NSLock()
     private func encodeJSON<T: Encodable>(_ value: T) throws -> Data {
         encoderLock.lock(); defer { encoderLock.unlock() }
@@ -146,87 +147,32 @@ final class FlyGymBridge {
     var connected: Bool { lock.lock(); defer { lock.unlock() }; return _connected }
     var connectionGeneration: UInt64 { lock.lock(); defer { lock.unlock() }; return _connectionGeneration }
     var labDropped: Int { lock.lock(); defer { lock.unlock() }; return droppedLab }
-    var deterministicV4Available: Bool {
-        return currentLocked {
-            guard _connected, let hello = _serverHello,
-                  hello.connectionGeneration == _connectionGeneration else { return false }
-            return hello.supportsDeterministicV4
-        }
+    var deterministicV4Available: Bool { serverHello()?.supportsDeterministicV4 ?? false }
+    var worldViewerV5_1Available: Bool { serverHello()?.supportsWorldViewerV5_1 ?? false }
+    var playerV5_4Available: Bool { serverHello()?.supportsPlayerV5_4 ?? false }
+    var playerInputV5_5Available: Bool { serverHello()?.supportsPlayerInputV5_5 ?? false }
+
+    /// `p` when it arrived on the current connection (and, with `maxAge`, is
+    /// younger than that); nil otherwise. Lock held.
+    private func currentPacketLocked<P: FlyGymStampedPacket>(_ p: P?, maxAge: TimeInterval? = nil) -> P? {
+        guard let p, _connected, p.connectionGeneration == _connectionGeneration else { return nil }
+        if let maxAge, p.ageSeconds() >= maxAge { return nil }
+        return p
     }
 
-    var worldViewerV5_1Available: Bool {
-        return currentLocked {
-            guard _connected, let hello = _serverHello,
-                  hello.connectionGeneration == _connectionGeneration else { return false }
-            return hello.supportsWorldViewerV5_1
-        }
-    }
-
-    var playerV5_4Available: Bool {
-        return currentLocked {
-            guard _connected, let hello = _serverHello,
-                  hello.connectionGeneration == _connectionGeneration else { return false }
-            return hello.supportsPlayerV5_4
-        }
-    }
-
-    var playerInputV5_5Available: Bool {
-        return currentLocked {
-            guard _connected, let hello = _serverHello,
-                  hello.connectionGeneration == _connectionGeneration else { return false }
-            return hello.supportsPlayerInputV5_5
-        }
-    }
-
-    func serverHello() -> FlyGymHelloPacket? {
-        return currentLocked {
-            guard let hello = _serverHello, _connected,
-                  hello.connectionGeneration == _connectionGeneration else { return nil }
-            return hello
-        }
-    }
-
-    func latestSessionState() -> FlyGymSessionStatePacket? {
-        return currentLocked {
-            guard let state = _latestSessionState, _connected,
-                  state.connectionGeneration == _connectionGeneration else { return nil }
-            return state
-        }
-    }
-
+    func serverHello() -> FlyGymHelloPacket? { currentLocked { currentPacketLocked(_serverHello) } }
+    func latestSessionState() -> FlyGymSessionStatePacket? { currentLocked { currentPacketLocked(_latestSessionState) } }
     func latestExperimentStepResult() -> FlyGymExperimentStepResultPacket? {
-        return currentLocked {
-            guard let result = _latestExperimentStepResult, _connected,
-                  result.connectionGeneration == _connectionGeneration else { return nil }
-            return result
-        }
+        currentLocked { currentPacketLocked(_latestExperimentStepResult) }
     }
-
     func latestWorldRenderSnapshot(maxAge: TimeInterval = 1.0) -> WorldRenderSnapshot? {
-        return currentLocked {
-            guard let snapshot = _latestWorldRenderSnapshot,
-                  _connected, snapshot.connectionGeneration == _connectionGeneration,
-                  max(0, Date().timeIntervalSince(snapshot.receivedAt)) < maxAge else { return nil }
-            return snapshot
-        }
+        currentLocked { currentPacketLocked(_latestWorldRenderSnapshot, maxAge: maxAge) }
     }
-
     func latestRayPickResult(maxAge: TimeInterval = FlyGymBridge.labDiscreteFreshMaxAge) -> RayPickResult? {
-        return currentLocked {
-            guard let result = _latestRayPickResult,
-                  _connected, result.connectionGeneration == _connectionGeneration,
-                  max(0, Date().timeIntervalSince(result.receivedAt)) < maxAge else { return nil }
-            return result
-        }
+        currentLocked { currentPacketLocked(_latestRayPickResult, maxAge: maxAge) }
     }
-
     func latestPlayerInputResult(maxAge: TimeInterval = FlyGymBridge.labDiscreteFreshMaxAge) -> PlayerInputResult? {
-        return currentLocked {
-            guard let result = _latestPlayerInputResult,
-                  _connected, result.connectionGeneration == _connectionGeneration,
-                  max(0, Date().timeIntervalSince(result.receivedAt)) < maxAge else { return nil }
-            return result
-        }
+        currentLocked { currentPacketLocked(_latestPlayerInputResult, maxAge: maxAge) }
     }
 
     /// Process-lifetime counts of accepted PlayerInput results. Unlike
@@ -238,11 +184,11 @@ final class FlyGymBridge {
         }
     }
 
-    private func freshnessLocked(receivedAt: Date?, packetGeneration: UInt64?,
-                                 maxAge: TimeInterval, now: Date = Date()) -> FlyGymPacketFreshness {
-        let age = receivedAt.map { max(0, now.timeIntervalSince($0)) }
-        let sameGeneration = packetGeneration == _connectionGeneration
-        let fresh = _connected && sameGeneration && (age.map { $0 < maxAge } ?? false)
+    private func freshnessLocked<P: FlyGymStampedPacket>(_ p: P?, maxAge: TimeInterval,
+                                                         now: Date = Date()) -> FlyGymPacketFreshness {
+        let age = p.map { max(0, now.timeIntervalSince($0.receivedAt)) }
+        let packetGeneration = p?.connectionGeneration
+        let fresh = _connected && packetGeneration == _connectionGeneration && (age.map { $0 < maxAge } ?? false)
         return FlyGymPacketFreshness(connected: _connected,
                                      currentGeneration: _connectionGeneration,
                                      packetGeneration: packetGeneration,
@@ -251,63 +197,27 @@ final class FlyGymBridge {
     }
 
     func bodyFreshness(maxAge: TimeInterval = FlyGymBridge.bodyFreshMaxAge) -> FlyGymPacketFreshness {
-        return currentLocked {
-            return freshnessLocked(receivedAt: _latestBody?.receivedAt,
-                                   packetGeneration: _latestBody?.connectionGeneration,
-                                   maxAge: maxAge)
-        }
+        currentLocked { freshnessLocked(_latestBody, maxAge: maxAge) }
     }
-
     func labStateFreshness(maxAge: TimeInterval = FlyGymBridge.labStateFreshMaxAge) -> FlyGymPacketFreshness {
-        return currentLocked {
-            return freshnessLocked(receivedAt: _latestLabState?.receivedAt,
-                                   packetGeneration: _latestLabState?.connectionGeneration,
-                                   maxAge: maxAge)
-        }
+        currentLocked { freshnessLocked(_latestLabState, maxAge: maxAge) }
     }
-
     func labAckFreshness(maxAge: TimeInterval = FlyGymBridge.labDiscreteFreshMaxAge) -> FlyGymPacketFreshness {
-        return currentLocked {
-            return freshnessLocked(receivedAt: _latestLabAck?.receivedAt,
-                                   packetGeneration: _latestLabAck?.connectionGeneration,
-                                   maxAge: maxAge)
-        }
+        currentLocked { freshnessLocked(_latestLabAck, maxAge: maxAge) }
     }
-
     func labEventFreshness(maxAge: TimeInterval = FlyGymBridge.labDiscreteFreshMaxAge) -> FlyGymPacketFreshness {
-        return currentLocked {
-            return freshnessLocked(receivedAt: _latestLabEvent?.receivedAt,
-                                   packetGeneration: _latestLabEvent?.connectionGeneration,
-                                   maxAge: maxAge)
-        }
+        currentLocked { freshnessLocked(_latestLabEvent, maxAge: maxAge) }
     }
 
     func latestBody(maxAge: TimeInterval = FlyGymBridge.bodyFreshMaxAge) -> FlyGymBodyFeedback? {
-        return currentLocked {
-            guard let b = _latestBody,
-                  freshnessLocked(receivedAt: b.receivedAt,
-                                  packetGeneration: b.connectionGeneration,
-                                  maxAge: maxAge).isFresh else { return nil }
-            return b
-        }
+        currentLocked { freshnessLocked(_latestBody, maxAge: maxAge).isFresh ? _latestBody : nil }
     }
 
     func latestLabState(maxAge: TimeInterval? = nil) -> LabRemoteState? {
-        return currentLocked {
-            guard let state = _latestLabState,
-                  _connected, state.connectionGeneration == _connectionGeneration else { return nil }
-            if let maxAge, state.ageSeconds() >= maxAge { return nil }
-            return state
-        }
+        currentLocked { currentPacketLocked(_latestLabState, maxAge: maxAge) }
     }
-
     func latestLabAck(maxAge: TimeInterval? = nil) -> LabAck? {
-        return currentLocked {
-            guard let ack = _latestLabAck,
-                  _connected, ack.connectionGeneration == _connectionGeneration else { return nil }
-            if let maxAge, ack.ageSeconds() >= maxAge { return nil }
-            return ack
-        }
+        currentLocked { currentPacketLocked(_latestLabAck, maxAge: maxAge) }
     }
 
     /// Every ACK recorded after `serial` (oldest first), so a 10 Hz UI can resolve
@@ -333,12 +243,7 @@ final class FlyGymBridge {
     }
 
     func latestLabEvent(maxAge: TimeInterval? = nil) -> LabEventNotice? {
-        return currentLocked {
-            guard let event = _latestLabEvent,
-                  _connected, event.connectionGeneration == _connectionGeneration else { return nil }
-            if let maxAge, event.ageSeconds() >= maxAge { return nil }
-            return event
-        }
+        currentLocked { currentPacketLocked(_latestLabEvent, maxAge: maxAge) }
     }
 
     func labEvents(after serial: UInt64) -> (events: [LabEventNotice], serial: UInt64) {
@@ -351,10 +256,7 @@ final class FlyGymBridge {
 
     var bodyHz: Double {
         return currentLocked {
-            guard let body = _latestBody,
-                  freshnessLocked(receivedAt: body.receivedAt,
-                                  packetGeneration: body.connectionGeneration,
-                                  maxAge: FlyGymBridge.bodyFreshMaxAge).isFresh,
+            guard freshnessLocked(_latestBody, maxAge: FlyGymBridge.bodyFreshMaxAge).isFresh,
                   bodyIntervals.count >= 4 else { return 0 }
             let span = bodyIntervals.reduce(0, +)
             return span > 0 ? Double(bodyIntervals.count) / span : 0
@@ -365,10 +267,7 @@ final class FlyGymBridge {
     /// average Hz can hide stalls, so regression/smoke tests assert this too.
     var maxRecentBodyGap: TimeInterval {
         return currentLocked {
-            guard let body = _latestBody,
-                  freshnessLocked(receivedAt: body.receivedAt,
-                                  packetGeneration: body.connectionGeneration,
-                                  maxAge: FlyGymBridge.bodyFreshMaxAge).isFresh else { return .infinity }
+            guard freshnessLocked(_latestBody, maxAge: FlyGymBridge.bodyFreshMaxAge).isFresh else { return .infinity }
             return bodyIntervals.max() ?? .infinity
         }
     }
@@ -399,9 +298,7 @@ final class FlyGymBridge {
     /// Called from the render thread: only encodes JSON + stores one Data.
     /// Never touches the socket. Latest-packet-wins, so bursts coalesce.
     func sendBrain(_ s: BrainSignals, simMs: Int) {
-        let pkt = FlyGymBrainPacket(signals: s, simMs: simMs)
-        guard let line = try? encodeJSON(pkt) else { return }
-        var data = line; data.append(0x0A)
+        guard let data = encodeLine(FlyGymBrainPacket(signals: s, simMs: simMs)) else { return }
         lock.lock()
         if s.escape {
             if pendingEscape != nil { droppedCoalesced += 1 }
@@ -474,20 +371,22 @@ final class FlyGymBridge {
         return true
     }
 
+    /// Next viewer seq plus the session identity and protocol for a viewer request.
+    private func viewerEnvelopeLocked(_ hello: FlyGymHelloPacket) -> (Int, String, Int, Int) {
+        let seq = nextViewerSeq
+        nextViewerSeq = nextViewerSeq == Int.max ? 1 : nextViewerSeq + 1
+        return (seq, requestedSessionID ?? "", requestedEpoch ?? 0, max(FlyGymProtocolV4.version, hello.protocolVersion))
+    }
+
     /// Request one immutable backend-originated render snapshot. Requests are
     /// latest-wins because they are observation only; no simulation mutation is
     /// represented by this lane.
     @discardableResult
     func requestWorldRenderSnapshot() -> Int? {
         lock.lock()
-        guard _connected, let hello = _serverHello,
-              hello.connectionGeneration == _connectionGeneration,
+        guard let hello = currentPacketLocked(_serverHello),
               hello.supportsWorldViewerV5_1 else { lock.unlock(); return nil }
-        let seq = nextViewerSeq
-        nextViewerSeq = nextViewerSeq == Int.max ? 1 : nextViewerSeq + 1
-        let sessionID = requestedSessionID ?? ""
-        let epoch = requestedEpoch ?? 0
-        let protocolVersion = max(FlyGymProtocolV4.version, hello.protocolVersion)
+        let (seq, sessionID, epoch, protocolVersion) = viewerEnvelopeLocked(hello)
         lock.unlock()
 
         var packet = WorldRenderRequest(sessionID: sessionID, epoch: epoch, seq: seq)
@@ -513,15 +412,10 @@ final class FlyGymBridge {
         let direction = rayDirection.map { $0 / norm }
 
         lock.lock()
-        guard _connected, let hello = _serverHello,
-              hello.connectionGeneration == _connectionGeneration,
+        guard let hello = currentPacketLocked(_serverHello),
               hello.supportsWorldViewerV5_1,
               pendingRayPicks.count < rayPickQueueCap else { lock.unlock(); return nil }
-        let seq = nextViewerSeq
-        nextViewerSeq = nextViewerSeq == Int.max ? 1 : nextViewerSeq + 1
-        let sessionID = requestedSessionID ?? ""
-        let epoch = requestedEpoch ?? 0
-        let protocolVersion = max(FlyGymProtocolV4.version, hello.protocolVersion)
+        let (seq, sessionID, epoch, protocolVersion) = viewerEnvelopeLocked(hello)
         lock.unlock()
 
         var packet = RayPickRequest(sessionID: sessionID, epoch: epoch, seq: seq,
@@ -588,8 +482,7 @@ final class FlyGymBridge {
               requestedTick >= 0, requestedTick <= PlayerInputPacket.maxTick else { return nil }
 
         lock.lock()
-        guard _connected, let hello = _serverHello,
-              hello.connectionGeneration == _connectionGeneration,
+        guard let hello = currentPacketLocked(_serverHello),
               hello.supportsPlayerInputV5_5 else { lock.unlock(); return nil }
         if let expectedSession = requestedSessionID {
             guard sessionID == expectedSession, epoch == requestedEpoch else {
@@ -680,8 +573,7 @@ final class FlyGymBridge {
         cmd.id = id
         let action = cmd.action, protocolVersion = cmd.protocolVersion
         let sessionID = cmd.sessionID, epoch = cmd.epoch, requestedTick = cmd.requestedTick
-        guard let line = try? encodeJSON(cmd) else { return id }
-        var data = line; data.append(0x0A)
+        guard let data = encodeLine(cmd) else { return id }
         lock.lock()
         if pendingLab.count >= labQueueCap {
             if protocolVersion ?? 0 >= FlyGymProtocolV4.version {
@@ -735,7 +627,9 @@ final class FlyGymBridge {
 
     func pendingLabDepth() -> Int { lock.lock(); defer { lock.unlock() }; return pendingLab.count }
 
-    private func clearSessionFeedbackLocked() {
+    /// Every received packet, the body-rate window, the outstanding step and
+    /// unsent player input. Shared by a new session and a lost connection.
+    private func clearFeedbackLocked() {
         _latestSessionState = nil
         _latestExperimentStepResult = nil
         _latestBody = nil
@@ -749,30 +643,20 @@ final class FlyGymBridge {
         bodyIntervals.removeAll(keepingCapacity: true)
         outstandingExperimentStepSeq = nil
         pendingExperimentStep = nil
-        pendingWorldRenderRequest = nil
-        pendingRayPicks.removeAll(keepingCapacity: true)
         pendingPlayerInput = nil
         pendingPlayerLookRemainder = [0.0, 0.0]
+    }
+
+    private func clearSessionFeedbackLocked() {
+        clearFeedbackLocked()
+        pendingWorldRenderRequest = nil
+        pendingRayPicks.removeAll(keepingCapacity: true)
         nextPlayerInputSeq = 1
     }
 
     private func clearRemoteStateLocked() {
-        _latestBody = nil
-        _latestLabState = nil
-        _latestLabAck = nil
-        _latestLabEvent = nil
+        clearFeedbackLocked()
         _serverHello = nil
-        _latestSessionState = nil
-        _latestExperimentStepResult = nil
-        _latestWorldRenderSnapshot = nil
-        _latestRayPickResult = nil
-        _latestPlayerInputResult = nil
-        outstandingExperimentStepSeq = nil
-        pendingExperimentStep = nil
-        pendingPlayerInput = nil
-        pendingPlayerLookRemainder = [0.0, 0.0]
-        lastBodyAt = nil
-        bodyIntervals.removeAll(keepingCapacity: true)
     }
 
     /// V4 deterministic packets must carry the complete simulation identity.
@@ -820,8 +704,6 @@ final class FlyGymBridge {
         pendingControl.removeAll(keepingCapacity: true)
         pendingWorldRenderRequest = nil
         pendingRayPicks.removeAll(keepingCapacity: true)
-        pendingPlayerInput = nil
-        pendingPlayerLookRemainder = [0.0, 0.0]
         if let hello = encodeLine(FlyGymHelloPacket()) {
             pendingControl.append(hello)
         }
@@ -933,7 +815,7 @@ final class FlyGymBridge {
 
     private func acceptInboundLine(_ line: Data, fd: Int32, generation: UInt64,
                                    receivedAt: Date = Date()) -> Bool {
-        guard let packet = try? JSONDecoder().decode(FlyGymInboundPacket.self, from: line) else {
+        guard let packet = try? inboundDecoder.decode(FlyGymInboundPacket.self, from: line) else {
             return false
         }
         lock.lock()
@@ -1126,24 +1008,15 @@ final class FlyGymBridge {
         }
     }
 
-    func dequeueLaneForTesting(at now: Date) -> FlyGymSendLane? {
-        return currentLocked {
-            guard let item = dequeueNextLocked(now: now) else { return nil }
-            if item.lane == .brain { lastNormalBrainSendAt = now }
-            if item.lane == .playerInput {
-                // Test dequeue models a successful production send so any bounded
-                // look remainder is promoted exactly as sendLoop would do.
-                promotePlayerLookRemainderLocked(afterSent: item.playerInput)
-            }
-            return item.lane
-        }
-    }
+    func dequeueLaneForTesting(at now: Date) -> FlyGymSendLane? { dequeueSendForTesting(at: now)?.0 }
 
     func dequeueSendForTesting(at now: Date) -> (FlyGymSendLane, Data)? {
         return currentLocked {
             guard let item = dequeueNextLocked(now: now) else { return nil }
             if item.lane == .brain { lastNormalBrainSendAt = now }
             if item.lane == .playerInput {
+                // Test dequeue models a successful production send so any bounded
+                // look remainder is promoted exactly as sendLoop would do.
                 promotePlayerLookRemainderLocked(afterSent: item.playerInput)
             }
             return (item.lane, item.data)

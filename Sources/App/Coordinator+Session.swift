@@ -10,6 +10,11 @@ extension Coordinator {
                                   resetScope: resetScope)
     }
 
+    /// UI/recorder view of the session. A deterministic session's tick is the
+    /// lockstep tick. An interactive session has no lockstep tick: LabSession
+    /// keeps only the tick it began at, so report the backend world clock (body
+    /// simulation time, the same clock as render snapshots and player-input
+    /// ticks) instead of that frozen start tick.
     func sessionSnapshot() -> LabSessionSnapshot {
         var snapshot = labSession.snapshot()
         guard snapshot.mode == .interactive else { return snapshot }
@@ -46,22 +51,30 @@ extension Coordinator {
         }
         lock.unlock()
         if alreadyStarted { return true }
+        guard beginInteractiveSession(bridge, generation: generation,
+                                      failure: "failed to queue interactive player-input session begin") != nil else { return false }
+        ensureDeterministicDriver()
+        return true
+    }
 
+    /// Begins an interactive V4 session at the current brain tick; nil when the
+    /// begin could not be queued (the session is then marked failed).
+    private func beginInteractiveSession(_ bridge: FlyGymBridge, generation: UInt64,
+                                         failure: String) -> (start: LabSessionSnapshot, tick: Int)? {
         simulationLock.lock()
         let tick = sim?.simMs ?? 0
         simulationLock.unlock()
         let start = labSession.beginNew(mode: .interactive, initialTick: tick)
         labSession.markInteractiveRunning(at: tick)
         guard sendSessionControl(bridge, action: "begin", snapshot: start, tick: tick, mode: .interactive) != nil else {
-            labSession.fail("failed to queue interactive player-input session begin")
-            return false
+            labSession.fail(failure)
+            return nil
         }
         lock.lock()
         interactiveSessionStarted = true
         interactiveSessionGeneration = generation
         lock.unlock()
-        ensureDeterministicDriver()
-        return true
+        return (start, tick)
     }
 
     func noteLabAck(_ ack: LabAck?) {
@@ -99,8 +112,6 @@ extension Coordinator {
         let start = labSession.beginNew(mode: .deterministic, initialTick: 0)
         simulationLock.lock()
         resetNeuralState()
-        loomOverride = 0
-        windowLoomL = 0; windowLoomR = 0
         clearLabSensoryReadouts()
         var initial = signalBuilder.make(sim, dt: 0)
         initial.tempo = labTempoOverride ?? deterministicTempo
@@ -211,22 +222,12 @@ extension Coordinator {
         let targetTick = resetClock ? 0 : labSession.snapshot().simTick
 
         simulationLock.lock()
-        if let sim {
+        if sim != nil {
             if scopes.contains("brain") {
                 resetNeuralState()
-                loomOverride = 0
-                windowLoomL = 0; windowLoomR = 0
                 deterministicLatestSignals = BrainSignals()
             }
-            if scopes.contains("modeled") || scopes.contains("world") {
-                labWind = 0; labWindContinuous = false; labWindRemainingS = 0
-                labWindDirectionDeg = 0
-                labTemperatureC = 25; labTempoOverride = nil
-                labThermosensoryEnabled = false
-                clearLabSensoryReadouts()
-                labTouchDrive = 0; labTouchRemainingS = 0
-                sim.clearModeledSensoryDrives()
-            }
+            if scopes.contains("modeled") || scopes.contains("world") { resetModeledStimuliState() }
         }
         simulationLock.unlock()
 
@@ -251,22 +252,10 @@ extension Coordinator {
             ensureDeterministicDriver()
             return
         }
-        simulationLock.lock()
-        let tick = sim?.simMs ?? 0
-        simulationLock.unlock()
-        let start = labSession.beginNew(mode: .interactive, initialTick: tick)
-        labSession.markInteractiveRunning(at: tick)
-        guard sendSessionControl(bridge, action: "begin", snapshot: start, tick: tick, mode: .interactive) != nil else {
-            labSession.fail("failed to queue interactive pause session begin")
-            return
-        }
-        lock.lock()
-        interactiveSessionStarted = true
-        interactiveSessionGeneration = bridge.connectionGeneration
-        lock.unlock()
+        guard let (start, tick) = beginInteractiveSession(bridge, generation: bridge.connectionGeneration,
+                                                          failure: "failed to queue interactive pause session begin") else { return }
         _ = labSession.requestPause()
-        if let seq = sendSessionControl(bridge, action: "pause", snapshot: start, tick: tick, mode: .interactive) {
-            _ = seq
+        if sendSessionControl(bridge, action: "pause", snapshot: start, tick: tick, mode: .interactive) != nil {
             labSession.markPauseControlSent()
         }
         ensureDeterministicDriver()

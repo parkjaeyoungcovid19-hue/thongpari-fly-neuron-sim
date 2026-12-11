@@ -139,7 +139,7 @@ func runTimelineTest() {
         f.timeline.recordSensory(tick: 800, origin: .receivedAt, channel: .wind, a: 0.5, sensoryOn: true)   // wind: received only
         f.feed(to: 700)
         let flash = f.buffer.noteEvent(id: "flash", kind: "flash_eye", source: .sensoryModel, appliedTick: 701)
-        let wind = f.buffer.noteEvent(id: "wind", kind: "wind", source: .physicalAndSensoryModel, appliedTick: 701)
+        _ = f.buffer.noteEvent(id: "wind", kind: "wind", source: .physicalAndSensoryModel, appliedTick: 701)
         check("a window records why its sample tick is still null", flash.sensorySampleTick == nil && flash.sensorySampleUnavailableReason != nil)
         for _ in 0..<2 { Thread.sleep(forTimeInterval: 0.1); f.buffer.advance() }      // a pause: ticks do not move
         f.feed(to: 1700)

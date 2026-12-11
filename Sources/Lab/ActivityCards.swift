@@ -230,12 +230,7 @@ final class ActivityCardView: NSView {
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
+        NSLayoutConstraint.activate(edges(stack, self))
         toolTip = spec.source + "\n" + spec.meaning
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -334,13 +329,13 @@ final class ActivityCardPanel: NSStackView {
 
     private func showDetail() {
         guard let id = selectedCard, let card = card(id) else {
-            detailLabel.stringValue = L("Select a card to see where its value comes from.",
-                                        "카드를 누르면 그 값이 어디서 오는지 보여 줍니다.")
+            setStatus(detailLabel, L("Select a card to see where its value comes from.",
+                                     "카드를 누르면 그 값이 어디서 오는지 보여 줍니다."))
             return
         }
         let spec = card.spec
         let unit = spec.unit.isEmpty ? "" : " " + spec.unit
-        detailLabel.stringValue = "\(spec.title) — \(spec.kind.label): \(card.valueText)\(unit)\n"
-            + L("Source: ", "출처: ") + spec.source + "\n" + spec.meaning
+        setStatus(detailLabel, "\(spec.title) — \(spec.kind.label): \(card.valueText)\(unit)\n"
+            + L("Source: ", "출처: ") + spec.source + "\n" + spec.meaning)
     }
 }

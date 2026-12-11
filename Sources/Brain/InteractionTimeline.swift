@@ -41,7 +41,6 @@ enum TickOrigin: String, Codable { case sampledAt = "sampled_at", receivedAt = "
 
 enum TimelineLane: Int, CaseIterable {
     case eye, sensory, motor, body
-    var key: String { ["eye", "sensory", "motor", "body"][rawValue] }
 }
 
 /// What a sensory-lane sample describes. `wind`/`touch` come from a body packet
@@ -122,7 +121,7 @@ private struct SampleRing<S: TimelineSample> {
     private(set) var evictedThrough = 0
     private(set) var lastTick = 0
 
-    init(capacity: Int) { self.capacity = capacity; items.reserveCapacity(capacity) }
+    init(capacity: Int) { self.capacity = capacity }   // grows on use; a quiet lane stays small
 
     /// True when the oldest sample was overwritten.
     mutating func append(_ s: S) -> Bool {
@@ -233,6 +232,11 @@ final class InteractionTimeline {
     func recordSensory(tick: Int?, origin: TickOrigin, channel: SensoryChannel, a: Double, b: Double = 0,
                        sensoryOn: Bool? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        return recordSensoryLocked(tick: tick, origin: origin, channel: channel, a: a, b: b, sensoryOn: sensoryOn)
+    }
+
+    private func recordSensoryLocked(tick: Int?, origin: TickOrigin, channel: SensoryChannel, a: Double, b: Double,
+                                     sensoryOn: Bool?) -> Bool {
         guard let t = usable(tick) else { return false }
         if let last = lastChannelTick[channel], t <= last {
             if t < last { counters.outOfOrder += 1; return false }
@@ -319,11 +323,10 @@ final class InteractionTimeline {
 
     private func recordActive(_ channel: SensoryChannel, tick: Int, origin: TickOrigin, a: Double, b: Double, on: Bool?) {
         let active = a > 0 || (channel == .localLoom && b > 0)
-        lock.lock()
+        lock.lock(); defer { lock.unlock() }
         let was = channelActive.contains(channel)
         if active { channelActive.insert(channel) } else { channelActive.remove(channel) }
-        lock.unlock()
-        if active || was { recordSensory(tick: tick, origin: origin, channel: channel, a: a, b: b, sensoryOn: on) }
+        if active || was { _ = recordSensoryLocked(tick: tick, origin: origin, channel: channel, a: a, b: b, sensoryOn: on) }
     }
 
     // MARK: Queries (any thread; raw samples, never interpolated)
@@ -503,9 +506,7 @@ struct MotorWindowSummary: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        for k in [CodingKeys.reason, .firstTick, .lastTick, .periodTicks, .mean, .escapeCount, .backwardCount] where !c.contains(k) {
-            throw DecodingError.keyNotFound(k, .init(codingPath: c.codingPath, debugDescription: "\(k.rawValue) (nullable) must be present"))
-        }
+        try c.requirePresent(.reason, .firstTick, .lastTick, .periodTicks, .mean, .escapeCount, .backwardCount)
         status = try c.decode(LaneSummaryStatus.self, forKey: .status)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         sampleCount = try c.decode(Int.self, forKey: .sampleCount)
@@ -585,10 +586,8 @@ struct BodyWindowSummary: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        for k in [CodingKeys.reason, .firstTick, .lastTick, .periodTicks, .sampledAtCount, .receivedAtCount, .positionUnit,
-                  .netDisplacement, .meanSpeed, .meanYawRate, .stateTransitions] where !c.contains(k) {
-            throw DecodingError.keyNotFound(k, .init(codingPath: c.codingPath, debugDescription: "\(k.rawValue) (nullable) must be present"))
-        }
+        try c.requirePresent(.reason, .firstTick, .lastTick, .periodTicks, .sampledAtCount, .receivedAtCount, .positionUnit,
+                             .netDisplacement, .meanSpeed, .meanYawRate, .stateTransitions)
         status = try c.decode(LaneSummaryStatus.self, forKey: .status)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         sampleCount = try c.decode(Int.self, forKey: .sampleCount)
@@ -703,6 +702,8 @@ extension InteractionTimeline {
 enum TimelineCSV {
     static let header = "lane,tick,tick_origin,channel,loom_l,loom_r,strength,direction_deg,sensory_on,walk_drive,turn_bias,groom_drive,wing_drive,backward,escape,nervous,arousal,vx,yaw_rate,x,y,heading,contact_mean,state\n"
     static let stateNames = ["walking", "idle", "grooming", "flying", "sleeping"]
+    /// Header columns after lane, tick, tick_origin (split once, not per row).
+    private static let valueColumns = header.dropLast().split(separator: ",").dropFirst(3).map(String.init)
 
     /// The raw samples of every lane in `range`, one row each (empty cell = not
     /// applicable). `spikes`: selected-neuron spikes from the exact observer ring
@@ -717,8 +718,7 @@ enum TimelineCSV {
                      range: ClosedRange<Int>, spikes: [(tick: Int, rootID: String)]) -> String {
         func g(_ v: Double?) -> String { v.map { String(format: "%.6g", $0) } ?? "" }
         func row(_ lane: String, _ tick: Int, _ origin: TickOrigin, _ cells: [String: String]) -> String {
-            let cols = header.dropLast().split(separator: ",").dropFirst(3).map(String.init)
-            return ([lane, "\(tick)", origin.rawValue] + cols.map { cells[$0] ?? "" }).joined(separator: ",") + "\n"
+            return ([lane, "\(tick)", origin.rawValue] + valueColumns.map { cells[$0] ?? "" }).joined(separator: ",") + "\n"
         }
         var out = header
         for s in eye {

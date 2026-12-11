@@ -32,10 +32,7 @@ extension LabWindowController: NSToolbarDelegate {
             item.label = L("Pause / Resume", "일시 정지 / 재개")
         case .labLanguage:
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-            for language in LabLanguage.allCases {
-                popup.addItem(withTitle: language.menuTitle)
-                popup.lastItem?.representedObject = language.rawValue
-            }
+            addPopupItems(popup, LabLanguage.allCases.map { ($0.menuTitle, $0.rawValue) })
             selectPopupValue(popup, LabLanguage.current.rawValue)
             popup.bezelStyle = .texturedRounded
             popup.target = self

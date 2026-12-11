@@ -131,9 +131,7 @@ struct InteractionValidity: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         baselineInsufficient = try c.decode(Bool.self, forKey: .baselineInsufficient)
         overlappingEvents = try c.decode([String].self, forKey: .overlappingEvents)
-        guard c.contains(.droppedSamples) else {
-            throw DecodingError.keyNotFound(CodingKeys.droppedSamples, .init(codingPath: c.codingPath, debugDescription: "dropped_samples (nullable) must be present"))
-        }
+        try c.requirePresent(.droppedSamples)
         droppedSamples = try c.decodeIfPresent(Int.self, forKey: .droppedSamples)
         selectionChanged = try c.decode(Bool.self, forKey: .selectionChanged)
         brainReset = try c.decode(Bool.self, forKey: .brainReset)
@@ -197,19 +195,14 @@ struct GroupWindowResult: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func present(_ k: CodingKeys) throws {
-            guard c.contains(k) else {
-                throw DecodingError.keyNotFound(k, .init(codingPath: c.codingPath, debugDescription: "\(k.rawValue) (nullable) must be present"))
-            }
-        }
         groupID = try c.decode(String.self, forKey: .groupID)
         memberCount = try c.decode(Int.self, forKey: .memberCount)
-        try present(.baseline); baseline = try c.decodeIfPresent(NeuralObservation.self, forKey: .baseline)
+        try c.requirePresent(.baseline); baseline = try c.decodeIfPresent(NeuralObservation.self, forKey: .baseline)
         baselineMissingTicks = try c.decode(Int.self, forKey: .baselineMissingTicks)
-        try present(.response); response = try c.decodeIfPresent(NeuralObservation.self, forKey: .response)
+        try c.requirePresent(.response); response = try c.decodeIfPresent(NeuralObservation.self, forKey: .response)
         responseMissingTicks = try c.decode(Int.self, forKey: .responseMissingTicks)
-        try present(.deltaHzPerNeuron); deltaHzPerNeuron = try c.decodeIfPresent(Double.self, forKey: .deltaHzPerNeuron)
-        try present(.deltaUnavailableReason)
+        try c.requirePresent(.deltaHzPerNeuron); deltaHzPerNeuron = try c.decodeIfPresent(Double.self, forKey: .deltaHzPerNeuron)
+        try c.requirePresent(.deltaUnavailableReason)
         deltaUnavailableReason = try c.decodeIfPresent(String.self, forKey: .deltaUnavailableReason)
         func fail(_ why: String) -> DecodingError {
             .dataCorrupted(.init(codingPath: c.codingPath, debugDescription: why))
@@ -349,27 +342,22 @@ struct InteractionWindow: Codable, Equatable {
     /// when it was flagged insufficient, and the status/flags must agree.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func present(_ k: CodingKeys) throws {
-            guard c.contains(k) else {
-                throw DecodingError.keyNotFound(k, .init(codingPath: c.codingPath, debugDescription: "\(k.rawValue) (nullable) must be present"))
-            }
-        }
         func fail(_ why: String) -> DecodingError { .dataCorrupted(.init(codingPath: c.codingPath, debugDescription: why)) }
         schema = try c.decode(String.self, forKey: .schema)
         eventID = try c.decode(String.self, forKey: .eventID)
         eventIDOrigin = try c.decode(InteractionEventIDOrigin.self, forKey: .eventIDOrigin)
         eventKind = try c.decode(String.self, forKey: .eventKind)
         source = try c.decode(InteractionEventSource.self, forKey: .source)
-        try present(.appliedTick); appliedTick = try c.decodeIfPresent(Int.self, forKey: .appliedTick)
+        try c.requirePresent(.appliedTick); appliedTick = try c.decodeIfPresent(Int.self, forKey: .appliedTick)
         appliedTickOrigin = try c.decode(String.self, forKey: .appliedTickOrigin)
-        try present(.sensorySampleTick); sensorySampleTick = try c.decodeIfPresent(Int.self, forKey: .sensorySampleTick)
+        try c.requirePresent(.sensorySampleTick); sensorySampleTick = try c.decodeIfPresent(Int.self, forKey: .sensorySampleTick)
         brainEpoch = try c.decode(Int.self, forKey: .brainEpoch)
-        try present(.selectionID); selectionID = try c.decodeIfPresent(Int.self, forKey: .selectionID)
+        try c.requirePresent(.selectionID); selectionID = try c.decodeIfPresent(Int.self, forKey: .selectionID)
         selectionOmitted = try c.decode(Int.self, forKey: .selectionOmitted)
         preMs = try c.decode(Int.self, forKey: .preMs)
         postMs = try c.decode(Int.self, forKey: .postMs)
-        try present(.baselineWindow); baselineWindow = try c.decodeIfPresent(TickWindow.self, forKey: .baselineWindow)
-        try present(.responseWindow); responseWindow = try c.decodeIfPresent(TickWindow.self, forKey: .responseWindow)
+        try c.requirePresent(.baselineWindow); baselineWindow = try c.decodeIfPresent(TickWindow.self, forKey: .baselineWindow)
+        try c.requirePresent(.responseWindow); responseWindow = try c.decodeIfPresent(TickWindow.self, forKey: .responseWindow)
         status = try c.decode(InteractionWindowStatus.self, forKey: .status)
         responseTicksCollected = try c.decode(Int.self, forKey: .responseTicksCollected)
         validity = try c.decode(InteractionValidity.self, forKey: .validity)
@@ -387,10 +375,10 @@ struct InteractionWindow: Codable, Equatable {
         } else {
             motorOutput = try c.decode(MotorOutput.self, forKey: .motorOutput)
             observedBodyAction = try c.decode(ObservedBodyAction.self, forKey: .observedBodyAction)
-            try present(.sensorySampleUnavailableReason)
+            try c.requirePresent(.sensorySampleUnavailableReason)
             sensorySampleUnavailableReason = try c.decodeIfPresent(String.self, forKey: .sensorySampleUnavailableReason)
-            try present(.forceApplied); forceApplied = try c.decodeIfPresent(Bool.self, forKey: .forceApplied)
-            try present(.sensoryApplied); sensoryApplied = try c.decodeIfPresent(Bool.self, forKey: .sensoryApplied)
+            try c.requirePresent(.forceApplied); forceApplied = try c.decodeIfPresent(Bool.self, forKey: .forceApplied)
+            try c.requirePresent(.sensoryApplied); sensoryApplied = try c.decodeIfPresent(Bool.self, forKey: .sensoryApplied)
         }
         guard !eventID.isEmpty, brainEpoch >= 0, (sensorySampleTick ?? 1) >= 1 else { throw fail("identity fields out of range") }
         guard selectionOmitted >= 0, selectionID != nil || selectionOmitted == 0 else { throw fail("selection_omitted needs a selection and cannot be negative") }

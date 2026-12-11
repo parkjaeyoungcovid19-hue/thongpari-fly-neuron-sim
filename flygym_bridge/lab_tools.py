@@ -3,6 +3,7 @@ import math
 import sandbox_models as sm
 from lab_types import *
 from interaction import CARRY_GAP_MM, CARRY_CONTACT_SKIN_MM, participant_center
+from player_body import quat_xyzw_forward
 
 class LabTools:
     def _tool_obstacles(self, obj):
@@ -152,15 +153,18 @@ class LabTools:
                 obj.trap_state = "closed"
                 self._interaction_event("trap_closed", id=obj.object_id)
 
+    def _park_bb_slot(self, bid, gid, qadr, dadr):
+        """Move one pooled BB far away, at rest, hidden and non-colliding."""
+        self.data.qpos[qadr:qadr + 3] = FAR_POS
+        self.data.qpos[qadr + 3:qadr + 7] = [1, 0, 0, 0]
+        self.data.qvel[dadr:dadr + 6] = 0
+        self.model.body_gravcomp[bid] = 1.0
+        self.model.geom_rgba[gid, 3] = 0.0
+        sm.set_geom_collidable(self.model, gid, False)
+
     def _park_bb(self, projectile):
         if self._bound:
-            bid, gid, qadr, dadr = self._bb_ids[projectile.index]
-            self.data.qpos[qadr:qadr + 3] = FAR_POS
-            self.data.qpos[qadr + 3:qadr + 7] = [1, 0, 0, 0]
-            self.data.qvel[dadr:dadr + 6] = 0
-            self.model.body_gravcomp[bid] = 1.0
-            self.model.geom_rgba[gid, 3] = 0.0
-            sm.set_geom_collidable(self.model, gid, False)
+            self._park_bb_slot(*self._bb_ids[projectile.index])
             self._hide_tracer(projectile.index)
         self.projectiles.pop(projectile.id, None)
 
@@ -168,13 +172,8 @@ class LabTools:
         for projectile in list(self.projectiles.values()):
             self._park_bb(projectile)
         if self._bound:
-            for bid, gid, qadr, dadr in self._bb_ids:
-                self.data.qpos[qadr:qadr + 3] = FAR_POS
-                self.data.qpos[qadr + 3:qadr + 7] = [1, 0, 0, 0]
-                self.data.qvel[dadr:dadr + 6] = 0
-                self.model.body_gravcomp[bid] = 1.0
-                self.model.geom_rgba[gid, 3] = 0.0
-                sm.set_geom_collidable(self.model, gid, False)
+            for ids in self._bb_ids:
+                self._park_bb_slot(*ids)
 
     def _fire_bb(self, actor, direction):
         if actor != self.player.actor_id or not self.player.active or not self.player.gun_visible:
@@ -218,8 +217,7 @@ class LabTools:
     def _bb_aim_point(self, direction):
         """Point under the crosshair: the look ray from the eye (as the camera)."""
         center = participant_center(self.player)
-        x, y, z, w = self.player.orientation_quat_xyzw
-        look = [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)]
+        look = quat_xyzw_forward(self.player.orientation_quat_xyzw)
         eye = [center[i] + look[i] * self.player.radius_mm * 0.6 for i in range(3)]
         reach = BB_AIM_RANGE_MM
         if self._bound:
@@ -265,12 +263,11 @@ class LabTools:
             if self._bound:
                 _, _, qadr, _ = self._bb_ids[projectile.index]
                 projectile.position_mm = [float(v) for v in self.data.qpos[qadr:qadr + 3]]
+                self._update_tracer(projectile)
             else:
                 projectile.velocity_mm_s[2] -= 9810.0 * dt
                 projectile.position_mm = [p + v * dt for p, v in zip(
                     projectile.position_mm, projectile.velocity_mm_s)]
-            if self._bound:
-                self._update_tracer(projectile)
             x, y, z = projectile.position_mm
             if (self._sim_time_s - projectile.fired_s >= BB_LIFETIME_S or
                     abs(x) > sm.ARENA_HALF_SIZE_MM or abs(y) > sm.ARENA_HALF_SIZE_MM or z < -5):

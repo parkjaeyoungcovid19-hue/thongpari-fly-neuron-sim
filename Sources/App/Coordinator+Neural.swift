@@ -2,10 +2,22 @@ import Cocoa
 import SceneKit
 
 extension Coordinator {
+    /// Neural state plus the transient loom inputs that feed it.
     func resetNeuralState(seed: UInt32? = nil) {
         sim?.reset(seed: seed)
         signalBuilder.reset()
         msAccumulator = 0
+        loomOverride = 0
+        windowLoomL = 0; windowLoomR = 0
+    }
+
+    /// Back to the default modeled environment: no wind/touch, 25 °C, no drives.
+    func resetModeledStimuliState() {
+        labWind = 0; labWindContinuous = false; labWindRemainingS = 0; labWindDirectionDeg = 0
+        labTemperatureC = 25; labTempoOverride = nil; labThermosensoryEnabled = false
+        clearLabSensoryReadouts()
+        labTouchDrive = 0; labTouchRemainingS = 0
+        sim?.clearModeledSensoryDrives()
     }
 
     func clearLabSensoryReadouts() {
@@ -14,6 +26,7 @@ extension Coordinator {
         labWindCDrive = 0; labWindEDrive = 0
     }
 
+    // a window appeared near the fly: a real looming object
     func injectWindowLoom(strength: CGFloat, at p: CGPoint) {
         enqueue { c in
             guard let fly = c.flies.first else { return }
@@ -130,40 +143,39 @@ extension Coordinator {
         labOdorDriveL = SensoryModel.odorCurrent(odor.l, sensoryGate: sim.sensoryGate)
         labOdorDriveR = SensoryModel.odorCurrent(odor.r, sensoryGate: sim.sensoryGate)
         sim.batchModeledSensoryDrives {
-        sim.setModeledSensoryDrive(.foodOdorLeft, indices: sim.foodOdorLeft, strength: labOdorDriveL)
-        sim.setModeledSensoryDrive(.foodOdorRight, indices: sim.foodOdorRight, strength: labOdorDriveR)
+            sim.setModeledSensoryDrive(.foodOdorLeft, indices: sim.foodOdorLeft, strength: labOdorDriveL)
+            sim.setModeledSensoryDrive(.foodOdorRight, indices: sim.foodOdorRight, strength: labOdorDriveR)
 
-        // Taste: only the body's labellar contact scalar reaches the root-ID-identified
-        // sugar GRNs; odor has no path here. The readout tags the spare histogram
-        // slot (sugar GRN / MN9 rates) without touching the dynamics.
-        sim.tasteReadout = true
-        let sugar = FlyGymSensoryMap.sugarTaste(body: bodyFeedback, maxAge: bodyMaxAge)
-        labTasteSugarDrive = SensoryModel.sugarTasteCurrent(sugar, sensoryGate: sim.sensoryGate)
-        sim.setModeledSensoryDrive(.tasteSugar, indices: sim.sugarGRN, strength: labTasteSugarDrive)
+            // Taste: only the body's labellar contact scalar reaches the root-ID-identified
+            // sugar GRNs; odor has no path here. The readout tags the spare histogram
+            // slot (sugar GRN / MN9 rates) without touching the dynamics.
+            sim.tasteReadout = true
+            let sugar = FlyGymSensoryMap.sugarTaste(body: bodyFeedback, maxAge: bodyMaxAge)
+            labTasteSugarDrive = SensoryModel.sugarTasteCurrent(sugar, sensoryGate: sim.sensoryGate)
+            sim.setModeledSensoryDrive(.tasteSugar, indices: sim.sugarGRN, strength: labTasteSugarDrive)
 
-        let thermal = SensoryModel.thermal(celsius: labTemperatureC,
-                                           enabled: labThermosensoryEnabled,
-                                           sensoryGate: sim.sensoryGate)
-        labThermoWarmDrive = thermal.warm
-        labThermoCoolDrive = thermal.cool
-        sim.setModeledSensoryDrive(.thermoWarm, indices: sim.thermoWarm, strength: labThermoWarmDrive)
-        sim.setModeledSensoryDrive(.thermoCool, indices: sim.thermoCool, strength: labThermoCoolDrive)
+            let thermal = SensoryModel.thermal(celsius: labTemperatureC,
+                                               enabled: labThermosensoryEnabled,
+                                               sensoryGate: sim.sensoryGate)
+            labThermoWarmDrive = thermal.warm
+            labThermoCoolDrive = thermal.cool
+            sim.setModeledSensoryDrive(.thermoWarm, indices: sim.thermoWarm, strength: labThermoWarmDrive)
+            sim.setModeledSensoryDrive(.thermoCool, indices: sim.thermoCool, strength: labThermoCoolDrive)
 
-        let fallbackHeading = first.map { Double($0.heading) } ?? 0
-        let bodyHeading = FlyGymSensoryMap.heading(body: bodyFeedback, maxAge: bodyMaxAge) ?? fallbackHeading
-        let windDrive = SensoryModel.wind(strength: labWind,
-                                          directionDeg: labWindDirectionDeg,
-                                          bodyHeading: bodyHeading,
-                                          sensoryGate: sim.sensoryGate)
-        labWindCDrive = windDrive.c
-        labWindEDrive = windDrive.e
-        sim.setModeledSensoryDrive(.windC, indices: sim.windC, strength: labWindCDrive)
-        sim.setModeledSensoryDrive(.windE, indices: sim.windE, strength: labWindEDrive)
+            let fallbackHeading = first.map { Double($0.heading) } ?? 0
+            let bodyHeading = FlyGymSensoryMap.heading(body: bodyFeedback, maxAge: bodyMaxAge) ?? fallbackHeading
+            let windDrive = SensoryModel.wind(strength: labWind,
+                                              directionDeg: labWindDirectionDeg,
+                                              bodyHeading: bodyHeading,
+                                              sensoryGate: sim.sensoryGate)
+            labWindCDrive = windDrive.c
+            labWindEDrive = windDrive.e
+            sim.setModeledSensoryDrive(.windC, indices: sim.windC, strength: labWindCDrive)
+            sim.setModeledSensoryDrive(.windE, indices: sim.windE, strength: labWindEDrive)
 
-        let touchDrive = SensoryModel.touch(sourceDrive: labTouchDrive,
-                                            sensoryGate: sim.sensoryGate)
-        sim.setModeledSensoryDrive(.touchGeneric, indices: sim.sens, strength: touchDrive)
-
+            let touchDrive = SensoryModel.touch(sourceDrive: labTouchDrive,
+                                                sensoryGate: sim.sensoryGate)
+            sim.setModeledSensoryDrive(.touchGeneric, indices: sim.sens, strength: touchDrive)
         }
 
         if let fb = bodyFeedback {

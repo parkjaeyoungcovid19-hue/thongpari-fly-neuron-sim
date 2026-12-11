@@ -315,17 +315,15 @@ final class BrainWindowController {
         label.isHidden = true
         view.addSubview(label)
 
-        for (field, y) in [(injectionLabel, size.height - 46)] {
-            field.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-            field.textColor = NSColor(calibratedRed: 1, green: 0.85, blue: 0.45, alpha: 1)
-            field.wantsLayer = true
-            field.layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.6).cgColor
-            field.layer?.cornerRadius = 4
-            field.isHidden = true
-            field.frame = NSRect(x: 8, y: y, width: size.width - 16, height: 16)
-            field.autoresizingMask = [.width, .minYMargin]
-            view.addSubview(field)
-        }
+        injectionLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        injectionLabel.textColor = NSColor(calibratedRed: 1, green: 0.85, blue: 0.45, alpha: 1)
+        injectionLabel.wantsLayer = true
+        injectionLabel.layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.6).cgColor
+        injectionLabel.layer?.cornerRadius = 4
+        injectionLabel.isHidden = true
+        injectionLabel.frame = NSRect(x: 8, y: size.height - 46, width: size.width - 16, height: 16)
+        injectionLabel.autoresizingMask = [.width, .minYMargin]
+        view.addSubview(injectionLabel)
         stimulateSwitch.target = self
         stimulateSwitch.action = #selector(toggleStimulate)
         stimulateSwitch.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
@@ -485,19 +483,16 @@ final class BrainWindowController {
             let sided = ["lc4", "lplc2", "dna01", "dna02"].contains(major)
             return "⚡ \(name)\(sided ? sideSuffix(major) : "")"
         }
-        switch major {
-        default:
-            var types: [String: Int] = [:], classes: [String: Int] = [:]
-            for i in picked {
-                types[conn.typeName[i], default: 0] += 1
-                classes[conn.superClassNames[Int(conn.superClass[i])], default: 0] += 1
-            }
-            let region = classes.max { $0.value < $1.value }?.key ?? "brain"
-            let top = types.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-                           .prefix(2).map(\.key).filter { $0 != region && $0 != "?" }
-            return top.isEmpty ? L("⚡ \(picked.count) \(region) neurons", "⚡ \(region) 뉴런 \(picked.count)개")
-                               : "⚡ \(top.joined(separator: " + ")) · \(region) (\(picked.count))"
+        var types: [String: Int] = [:], classes: [String: Int] = [:]
+        for i in picked {
+            types[conn.typeName[i], default: 0] += 1
+            classes[conn.superClassNames[Int(conn.superClass[i])], default: 0] += 1
         }
+        let region = classes.max { $0.value < $1.value }?.key ?? "brain"
+        let top = types.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+                       .prefix(2).map(\.key).filter { $0 != region && $0 != "?" }
+        return top.isEmpty ? L("⚡ \(picked.count) \(region) neurons", "⚡ \(region) 뉴런 \(picked.count)개")
+                           : "⚡ \(top.joined(separator: " + ")) · \(region) (\(picked.count))"
     }
 
     private func flashRing(at pos: SIMD3<Float>) {

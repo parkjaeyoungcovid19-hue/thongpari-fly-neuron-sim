@@ -215,6 +215,8 @@ final class EventWindowBuffer {
     /// Call on the simulation thread right after the observer recorded a batch
     /// (and after reset / selection changes). Uses only simulation ticks.
     func advance() {
+        lock.lock(); let idle = collecting.isEmpty; lock.unlock()
+        guard !idle else { return }   // runs after every batch; nothing to finalize
         let info = observer.selection()
         let capacity = observer.retainedCapacity
         var finalized: [InteractionWindow] = []

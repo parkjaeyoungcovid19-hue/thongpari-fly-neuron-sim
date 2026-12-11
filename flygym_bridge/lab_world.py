@@ -18,17 +18,13 @@ from __future__ import annotations
 import math
 import copy
 from collections import deque
-from dataclasses import dataclass, field
 import sandbox_models as sm
 from player_body import PlayerBody
 from player_body import PLAYER_WORKSPACE_LIMIT_MM
 import scene_store as scenes
 from environment_properties import EDIT_DESCRIPTORS, MAX_REVISION, EditError, environment_capabilities, validate_edit
-from interaction import (InteractionState, InteractionError, parse_interaction_args,
-                         participant_center,
-                         INTERACTION_REACH_MM, INTERACTION_RAY_ORIGIN_TOL_FACTOR,
-                         CARRY_SPEED_MM_S, CARRY_PENETRATION_TOL_MM, CARRY_GAP_MM,
-                         CARRY_CONTACT_SKIN_MM)
+# CARRY_GAP_MM is re-exported: tests import it from lab_world.
+from interaction import InteractionState, CARRY_GAP_MM  # noqa: F401
 
 
 from lab_types import *
@@ -1020,21 +1016,20 @@ class LabWorld(LabTools, WorldInteraction):
         return getattr(self, handler)(command, fly_position_mm)
 
     def _command_export_scene(self, command, fly_position_mm):
-        op, a = command.op, command.args
         document = self.export_scene()
         return {"document_text": scenes.document_text(document), "kind": scenes.SCENE_KIND,
                 "canonical_scene": scenes.canonical_bytes(document["scene"]).decode("utf-8")}
 
     def _command_load_scene(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.load_scene(a.get("scene_document"), fly_position_mm=fly_position_mm)
 
     def _command_edit_object(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.edit_object(a.get("object_edit"))
 
     def _command_drive_object(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         object_id = _tool_id(a)
         speed = _tool_number(a.get("speed_mm_s", 20), "speed_mm_s", 0, 60)
         distance = _tool_number(a.get("distance_mm", 80), "distance_mm", 0, 300)
@@ -1048,7 +1043,7 @@ class LabWorld(LabTools, WorldInteraction):
         return obj.state()
 
     def _command_arm_trap(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         obj = self._require_object(_tool_id(a))
         if obj.shape != "trap":
             raise LabError("arm_trap requires a trap")
@@ -1064,7 +1059,7 @@ class LabWorld(LabTools, WorldInteraction):
         return obj.state()
 
     def _command_equip_gun(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         actor = _tool_actor(a)
         equipped = a.get("equipped")
         if not isinstance(equipped, bool):
@@ -1076,17 +1071,16 @@ class LabWorld(LabTools, WorldInteraction):
         return {"actor_id": actor, "equipped": equipped}
 
     def _command_fire_bb(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         actor = _tool_actor(a)
         direction = _tool_direction(a.get("direction"))
         return self._fire_bb(actor, direction)
 
     def _command_interaction(self, command, fly_position_mm):
-        op, a = command.op, command.args
         return self.apply_interaction(command)
 
     def _command_edit_property(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.apply_edit(a.get("edit"))
 
     def _command_spawn_object(self, command, fly_position_mm):
@@ -1125,32 +1119,31 @@ class LabWorld(LabTools, WorldInteraction):
             yaw_deg=a.get("yaw_deg", 0.0), pitch_deg=a.get("pitch_deg"))
 
     def _command_spawn_food(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.spawn_object(
             shape="food", object_id=a.get("id"), position_mm=a.get("position_mm"),
             size_mm=a.get("size_mm", 3.0), yaw_deg=a.get("yaw_deg", 0.0),
             variant=a.get("variant"))
 
     def _command_move_object(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.move_object(a.get("id"), position_mm=a.get("position_mm"),
                                 yaw_deg=a.get("yaw_deg"))
 
     def _command_resize_object(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.resize_object(a.get("id"), size_mm=a.get("size_mm"))
 
     def _command_delete_object(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.remove_object(a.get("id"))
 
     def _command_reset_world(self, command, fly_position_mm):
-        op, a = command.op, command.args
         self.reset()
         return {"reset": True}
 
     def _command_approach_object(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.start_approach(
             a.get("id"), fly_position_mm=fly_position_mm,
             end_distance_mm=a.get("end_distance_mm", 8.0),
@@ -1171,37 +1164,35 @@ class LabWorld(LabTools, WorldInteraction):
         return self.set_wind(**kwargs)
 
     def _command_stop_wind(self, command, fly_position_mm):
-        op, a = command.op, command.args
         self.stop_wind()
         return self._wind_state()
 
     def _command_touch(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.apply_touch(
             target=a.get("target", "thorax"), strength=a.get("strength", 0.5),
             duration_ms=a.get("duration_ms", 20.0),
             direction_world=a.get("direction_world"), sensory=a.get("sensory", True))
 
     def _command_set_eye_state(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.set_eye_state(
             left_enabled=a.get("left_enabled"), right_enabled=a.get("right_enabled"),
             left_mask=a.get("left_mask"), right_mask=a.get("right_mask"))
 
     def _command_restore_eyes(self, command, fly_position_mm):
-        op, a = command.op, command.args
         return self.set_eye_state(left_enabled=True, right_enabled=True,
                                   left_mask=0.0, right_mask=0.0)
 
     def _command_flash_eye(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.flash_eye(
             eye=a.get("eye", a.get("target", "both")),
             intensity=a.get("intensity", a.get("strength", a.get("value", 1.0))),
             duration_ms=a.get("duration_ms", 100.0))
 
     def _command_temperature(self, command, fly_position_mm):
-        op, a = command.op, command.args
+        a = command.args
         return self.set_temperature(celsius=a.get("celsius", 25.0),
                                     mode=a.get("mode", "environment_only"))
 
@@ -1222,22 +1213,9 @@ class LabWorld(LabTools, WorldInteraction):
             self._apply_forces()
         self._advance_timers(dt)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def _advance_approaches(self, dt):
+        if not self.approaches:
+            return
         finished = []
         for object_id, motion in list(self.approaches.items()):
             if object_id == self.interaction.held_object_id:

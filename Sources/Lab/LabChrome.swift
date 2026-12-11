@@ -308,17 +308,22 @@ final class LabInspectorPage: NSViewController {
         activateUnique([
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: document.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor)
-        ])
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor)
+        ] + edges(stack, document))
         view = scroll
     }
 }
 
 /// Avoid invalidating text/layout when a periodic refresh has no new status.
+/// Restarts a panel's poll for `viewDidMoveToWindow`: `tick` repeats every
+/// `interval` while `view` is in a window, and stops when it leaves.
+func repoll(_ timer: inout Timer?, while view: NSView, every interval: TimeInterval = 0.5,
+            _ tick: @escaping () -> Void) {
+    timer?.invalidate(); timer = nil
+    guard view.window != nil else { return }
+    timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in tick() }
+}
+
 func setStatus(_ label: NSTextField, _ text: String, _ color: NSColor? = nil) {
     if label.stringValue != text { label.stringValue = text }
     if let color, label.textColor != color { label.textColor = color }
@@ -333,6 +338,33 @@ func constrainSize(_ view: NSView, width: CGFloat? = nil, height: CGFloat? = nil
         else { NSLayoutConstraint(item: view, attribute: attribute, relatedBy: .equal,
                                   toItem: nil, attribute: .notAnAttribute, multiplier: 1, constant: value).isActive = true }
     }
+}
+
+/// Popups whose items carry a String value as `representedObject`.
+func addPopupItems(_ popup: NSPopUpButton, _ items: [(String, String)]) {
+    popup.removeAllItems()
+    for (title, value) in items {
+        popup.addItem(withTitle: title)
+        popup.lastItem?.representedObject = value
+    }
+}
+
+func selectedValue(_ popup: NSPopUpButton, fallback: String) -> String {
+    (popup.selectedItem?.representedObject as? String) ?? fallback
+}
+
+func selectPopupValue(_ popup: NSPopUpButton, _ value: String) {
+    if let item = popup.itemArray.first(where: { ($0.representedObject as? String) == value }) {
+        popup.select(item)
+    }
+}
+
+/// Leading, trailing, top and bottom of `view` equal to those of `other`.
+func edges(_ view: NSView, _ other: NSView) -> [NSLayoutConstraint] {
+    [view.leadingAnchor.constraint(equalTo: other.leadingAnchor),
+     view.trailingAnchor.constraint(equalTo: other.trailingAnchor),
+     view.topAnchor.constraint(equalTo: other.topAnchor),
+     view.bottomAnchor.constraint(equalTo: other.bottomAnchor)]
 }
 
 func activateUnique(_ constraints: [NSLayoutConstraint]) {

@@ -104,6 +104,12 @@ extension LabWindowController {
         return Self.slotBudgetText(shape: shape, total: total)
     }
 
+    /// The slot-budget explanation when `ack` refused a spawn for lack of a free `shape` slot.
+    func capacityText(_ ack: LabAck, shape: String) -> String? {
+        guard ack.status == "rejected_capacity" || ack.message.hasPrefix("no free ") else { return nil }
+        return Self.slotBudgetText(shape: shape, total: bridge?.latestLabState()?.authoritativeSlotCapacity?[shape])
+    }
+
     static func slotBudgetText(shape: String, total: Int?) -> String {
         let name = LabToy.shapeName(shape)
         let count = total.map { L(" (\($0) of \($0))", " (\($0)/\($0)개)") } ?? ""
@@ -233,13 +239,13 @@ extension LabWindowController {
         driveButton?.isEnabled = actions.drive
         rearmButton?.isEnabled = actions.rearm
         if let named {
-            toyTargetLabel.stringValue = L("Selected — ", "선택한 물체 — ") + LabToy.objectLine(named)
+            setStatus(toyTargetLabel, L("Selected — ", "선택한 물체 — ") + LabToy.objectLine(named))
         } else {
-            toyTargetLabel.stringValue = L("Selected — type or pick a car or trap name above", "선택한 물체 — 위 ‘이름’ 칸에 자동차나 함정 이름을 적거나 3D 화면에서 고르세요")
+            setStatus(toyTargetLabel, L("Selected — type or pick a car or trap name above", "선택한 물체 — 위 ‘이름’ 칸에 자동차나 함정 이름을 적거나 3D 화면에서 고르세요"))
         }
         let rows = (objects ?? []).sorted { $0.id < $1.id }.map(LabToy.objectLine)
-        objectListLabel.stringValue = rows.isEmpty ? L("Objects — none", "물체 목록 — 없음")
-            : (rows.prefix(12) + (rows.count > 12 ? ["… +\(rows.count - 12)"] : [])).joined(separator: "\n")
+        setStatus(objectListLabel, rows.isEmpty ? L("Objects — none", "물체 목록 — 없음")
+            : (rows.prefix(12) + (rows.count > 12 ? ["… +\(rows.count - 12)"] : [])).joined(separator: "\n"))
     }
 
     @objc func resetWorld() {
@@ -274,8 +280,7 @@ extension LabWindowController {
             send("reset_body")
             send("restore_eyes")
         }
-        neuralGraph.clear(); sensoryGraph.clear(); flywireSensoryGraph.clear(); bodyGraph.clear(); visionGraph.clear()
-        commandGraph.clear()
+        graphs.forEach { $0.clear() }
         moodEstimator.reset()
         recorder.mark(kind: "reset", detail: "all")
     }
@@ -373,9 +378,7 @@ extension LabWindowController {
     private func recordDirectNeural(detail: String) {
         let session = coordinator.sessionSnapshot(), schedule = coordinator.labCommandSchedule()
         recorder.mark(kind: "direct_neural", detail: detail,
-                      sessionID: session.sessionID, epoch: session.epoch, simTick: session.simTick,
-                      requestedTick: schedule?.requestedTick, appliedTick: nil,
-                      appliedEpoch: nil,
+                      session: session, requestedTick: schedule?.requestedTick,
                       status: schedule == nil ? "queued_local" : "scheduled_local_boundary")
     }
 
@@ -513,7 +516,7 @@ extension LabWindowController {
         sessionStatusLabel.textColor = .labelColor
         noteLocal("session", "deterministic begin", kind: .session)
         recorder.mark(kind: "session_begin", detail: "deterministic V4",
-                      sessionID: s.sessionID, epoch: s.epoch, simTick: s.simTick,
+                      session: s,
                       status: s.phase.rawValue)
     }
 
@@ -523,7 +526,7 @@ extension LabWindowController {
         coordinator.requestSessionPause()
         noteLocal("session", "pause requested", kind: .session)
         recorder.mark(kind: "pause_requested", detail: before.mode.rawValue,
-                      sessionID: before.sessionID, epoch: before.epoch, simTick: before.simTick,
+                      session: before,
                       status: before.phase.rawValue)
     }
 
@@ -532,7 +535,7 @@ extension LabWindowController {
         coordinator.requestSessionResume()
         noteLocal("session", "resume requested", kind: .session)
         recorder.mark(kind: "resume_requested", detail: before.mode.rawValue,
-                      sessionID: before.sessionID, epoch: before.epoch, simTick: before.simTick,
+                      session: before,
                       status: before.phase.rawValue)
     }
     @objc func stopRecording() {
@@ -618,7 +621,7 @@ extension LabWindowController {
         let session = coordinator.sessionSnapshot()
         noteLocal("marker", detail, kind: .marker, status: .marker)
         recorder.mark(kind: "marker", detail: detail,
-                      sessionID: session.sessionID, epoch: session.epoch, simTick: session.simTick)
+                      session: session)
     }
 
     @objc func markerSelected(_ sender: NSButton) {
@@ -640,10 +643,13 @@ extension LabWindowController {
         inputs.sleep = t.brainSleep
         inputs.grooming = t.brainGroomDrive
         let reading = moodEstimator.update(inputs, now: now)
-        moodEmoji.stringValue = reading.mood.emoji
-        moodTitle.stringValue = reading.mood.title
-        moodReason.stringValue = reading.reason
-        moodTitle.superview?.superview?.setAccessibilityValue("\(reading.mood.title) — \(reading.reason)")
+        setStatus(moodEmoji, reading.mood.emoji)
+        setStatus(moodTitle, reading.mood.title)
+        setStatus(moodReason, reading.reason)
+        let accessibility = "\(reading.mood.title) — \(reading.reason)"
+        if let card = moodTitle.superview?.superview, card.accessibilityValue() as? String != accessibility {
+            card.setAccessibilityValue(accessibility)
+        }
     }
 
     /// The participant body bumping into the fly counts as a hit for the mood

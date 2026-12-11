@@ -80,9 +80,7 @@ final class ExplanationPanel: NSStackView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        timer?.invalidate(); timer = nil
-        guard window != nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+        repoll(&timer, while: self) { [weak self] in self?.refresh() }
     }
 
     @objc private func toggled() { factsLabel.isHidden = toggle.state != .on }

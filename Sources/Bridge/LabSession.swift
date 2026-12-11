@@ -29,7 +29,6 @@ struct LabSessionSnapshot: Equatable {
     var lastAppliedCommandTick: Int?
     var lastError: String?
 
-    var isDeterministic: Bool { mode == .deterministic }
     var isPaused: Bool { phase == .paused }
 }
 

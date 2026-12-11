@@ -125,7 +125,6 @@ struct ExternalIONeuralOutputField: Equatable {
 }
 
 enum ExternalIONeuralOutput {
-    static let updateRateHz = 60.0   // once per render frame; sim itself is 1000 Hz
     static let fields: [ExternalIONeuralOutputField] = [
         .init(name: "escape", kind: .discrete, unit: "none", min: 0, max: 1, bodySide: false),
         .init(name: "nervous", kind: .continuous, unit: "normalized", min: 0, max: 1, bodySide: false),

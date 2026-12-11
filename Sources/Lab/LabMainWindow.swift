@@ -21,7 +21,7 @@ final class LabMainWindow: NSWindow {
         if let text = textUndo(.redo) { text.redo() } else { worldUndo?(.redo) }
     }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let isUndo = item.action == Selector(("undo:")), isRedo = item.action == Selector(("redo:"))
+        let isUndo = item.action == #selector(undo(_:)), isRedo = item.action == #selector(redo(_:))
         guard isUndo || isRedo else { return super.validateMenuItem(item) }
         if let text = textUndo(isUndo ? .undo : .redo) {
             item.title = isUndo ? text.undoMenuItemTitle : text.redoMenuItemTitle

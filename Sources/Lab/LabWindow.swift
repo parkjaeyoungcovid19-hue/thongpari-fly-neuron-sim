@@ -4,7 +4,6 @@ import Cocoa
 import UniformTypeIdentifiers
 
 final class LabWindowController: NSWindowController, NSWindowDelegate {
-    let participant = LabParticipantController()
     unowned let coordinator: Coordinator
     let bridge: FlyGymBridge?
     let recorder = ExperimentRecorder()
@@ -55,52 +54,23 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
     let gunStatusLabel = NSTextField(labelWithString: "")
     let gunHUDLabel = NSTextField(labelWithString: "")
     var gunHUD: NSVisualEffectView?
-    var gunCommandPending: (id: Int, equipped: Bool, sentAt: Date)? {
-        get { participant.gunCommandPending }
-        set { participant.gunCommandPending = newValue }
-    }
-    var lastFireCommandID: Int? {
-        get { participant.lastFireCommandID }
-        set { participant.lastFireCommandID = newValue }
-    }
-    var lastGunConnectionGeneration: UInt64? {
-        get { participant.lastGunConnectionGeneration }
-        set { participant.lastGunConnectionGeneration = newValue }
-    }
+    var gunCommandPending: (id: Int, equipped: Bool, sentAt: Date)?
+    var lastFireCommandID: Int?
+    var lastGunConnectionGeneration: UInt64?
     /// A rejection/"not sent" note stays readable across the 10 Hz refresh.
-    var gunNote: (text: String, color: NSColor, until: Date)? {
-        get { participant.gunNote }
-        set { participant.gunNote = newValue }
-    }
+    var gunNote: (text: String, color: NSColor, until: Date)?
     let lookSensitivitySlider = NSSlider(value: PlayerController.defaultLookRadiansPerPoint,
                                                  minValue: PlayerController.lookSensitivityRange.lowerBound,
                                                  maxValue: PlayerController.lookSensitivityRange.upperBound,
                                                  target: nil, action: nil)
-    var playerController: PlayerController {
-        get { participant.playerController }
-    }
-    var interactionPresentation: LabInteractionPresentation {
-        get { participant.interactionPresentation }
-        set { participant.interactionPresentation = newValue }
-    }
-    var playerCaptureArmed: Bool {
-        get { participant.playerCaptureArmed }
-        set { participant.playerCaptureArmed = newValue }
-    }
-    var lastPlayerInputConnectionGeneration: UInt64? {
-        get { participant.lastPlayerInputConnectionGeneration }
-        set { participant.lastPlayerInputConnectionGeneration = newValue }
-    }
-    var lastPlayerInputSeq: Int? {
-        get { participant.lastPlayerInputSeq }
-        set { participant.lastPlayerInputSeq = newValue }
-    }
+    let playerController = PlayerController()
+    var interactionPresentation = LabInteractionPresentation()
+    var playerCaptureArmed = false
+    var lastPlayerInputConnectionGeneration: UInt64?
+    var lastPlayerInputSeq: Int?
     /// F-01: a player-input send that could not be queued already consumed the
     /// local key state. Re-send the current held state until one is queued.
-    var playerInputReconcilePending: Bool {
-        get { participant.playerInputReconcilePending }
-        set { participant.playerInputReconcilePending = newValue }
-    }
+    var playerInputReconcilePending = false
     let arenaPlacement = LabArenaPlacementView(frame: .zero)
     let createOnArenaClick = NSButton(checkboxWithTitle: "Create selected object when clicking arena", target: nil, action: nil)
     private var autoObjectSerial: [String: Int] = [:]
@@ -168,10 +138,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
     private var lastAppliedPickSeq: Int?
     private var lastPickSource: WorldViewerSnapshotSource?
     private var lastPickSummary = ""
-    var participantCommandPending: ParticipantCommandPendingState {
-        get { participant.participantCommandPending }
-        set { participant.participantCommandPending = newValue }
-    }
+    var participantCommandPending = ParticipantCommandPendingState()
     private var lastViewerConnectionGeneration: UInt64?
     private var lastViewerSessionID: String?
     private var lastViewerEpoch: Int?
@@ -206,14 +173,8 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
     /// language change; fed from the existing 10 Hz refresh, never a new timer.
     var activityCards = ActivityCardPanel()
     /// Edge detector for the participant body touching the fly.
-    var participantTouchingFly: Bool {
-        get { participant.participantTouchingFly }
-        set { participant.participantTouchingFly = newValue }
-    }
-    var cameraBeforeParticipate: WorldViewerCameraMode? {
-        get { participant.cameraBeforeParticipate }
-        set { participant.cameraBeforeParticipate = newValue }
-    }
+    var participantTouchingFly = false
+    var cameraBeforeParticipate: WorldViewerCameraMode?
 
     init(coordinator: Coordinator, bridge: FlyGymBridge?, connectome: Connectome? = nil,
          service: FlyGymService? = nil) {
@@ -372,7 +333,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
                     L("Live FlyGym world rendered by MuJoCo (NeuroMechFly body). The backend confirms selections.", "MuJoCo가 그린 실시간 가상 세계 (실제 초파리 몸 모델). 클릭한 대상은 시뮬레이터가 확인합니다."))
                 // Start close on the fly, as MuJoCo's own viewer did.
                 self.worldViewer.prefersFlyCloseUp = true
-                self.selectPopupValue(self.observationCameraMode, WorldViewerCameraMode.followFly.rawValue)
+                selectPopupValue(self.observationCameraMode, WorldViewerCameraMode.followFly.rawValue)
                 self.worldViewer.setObservationCameraMode(.followFly)
                 self.worldViewer.resetObservationCamera()
             }
@@ -551,12 +512,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
         // hitTest passes through to WorldViewer for existing camera/pick gestures.
         worldEditor.overlay.translatesAutoresizingMaskIntoConstraints = false
         worldViewer.addSubview(worldEditor.overlay, positioned: .above, relativeTo: mujocoFrameView)
-        activateUnique([
-            worldEditor.overlay.leadingAnchor.constraint(equalTo: worldViewer.leadingAnchor),
-            worldEditor.overlay.trailingAnchor.constraint(equalTo: worldViewer.trailingAnchor),
-            worldEditor.overlay.topAnchor.constraint(equalTo: worldViewer.topAnchor),
-            worldEditor.overlay.bottomAnchor.constraint(equalTo: worldViewer.bottomAnchor)
-        ])
+        activateUnique(edges(worldEditor.overlay, worldViewer))
         worldEditor.onSelect = { [weak self] id in self?.viewState.selectObject(id) }
         worldEditor.onFocus = { [weak self] id in self?.focusCamera(onObject: id) }
         worldEditor.onSelectResult = { [weak self] id,source in
@@ -564,31 +520,13 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             self.viewState.selectObject(id); return true
         }
         worldEditor.onSubmit = { [weak self] command, captured in
-            guard let self, let bridge = self.bridge,
-                  self.viewState.mode == .edit, !self.viewerFrameStale,
+            guard let self, self.viewState.mode == .edit, !self.viewerFrameStale,
                   self.viewState.selectedObjectID == (command.edit?.targetID ?? command.objectEdit?.targetID),
-                  self.workspace?.acceptsBackendCommands == true else { return nil }
-            let session = self.coordinator.sessionSnapshot()
-            guard !session.sessionID.isEmpty, session.epoch > 0,
-                  session.sessionID == captured.sessionID, session.epoch == captured.epoch,
-                  bridge.connectionGeneration == captured.generation,
-                  session.phase == .running || session.phase == .paused else { return nil }
-            // Interactive controls must carry the same identity/boundary as
-            // deterministic controls, not use the legacy unstamped path.
-            let schedule = self.coordinator.labCommandSchedule() ?? LabCommandSchedule(
-                sessionID: session.sessionID, epoch: session.epoch, requestedTick: session.simTick)
-            guard schedule.sessionID == captured.sessionID, schedule.epoch == captured.epoch,
-                  bridge.connectionGeneration == self.viewState.connectionGeneration,
-                  let id = self.sendCommand(command, scheduleOverride: schedule) else { return nil }
-            return (id, self.pendingCommandSchedules[id] ?? schedule)
+                  self.bridge?.connectionGeneration == self.viewState.connectionGeneration else { return nil }
+            return self.sendEdit(command, captured: captured)
         }
         worldViewer.bringAimMarkToFront()
-        activateUnique([
-            mujocoFrameView.leadingAnchor.constraint(equalTo: worldViewer.leadingAnchor),
-            mujocoFrameView.trailingAnchor.constraint(equalTo: worldViewer.trailingAnchor),
-            mujocoFrameView.topAnchor.constraint(equalTo: worldViewer.topAnchor),
-            mujocoFrameView.bottomAnchor.constraint(equalTo: worldViewer.bottomAnchor)
-        ])
+        activateUnique(edges(mujocoFrameView, worldViewer))
 
         func hud(_ views: [NSView]) -> NSVisualEffectView {
             let effect = NSVisualEffectView()
@@ -604,12 +542,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             stack.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 8)
             stack.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(stack)
-            activateUnique([
-                stack.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-                stack.topAnchor.constraint(equalTo: effect.topAnchor),
-                stack.bottomAnchor.constraint(equalTo: effect.bottomAnchor)
-            ])
+            activateUnique(edges(stack, effect))
             effect.translatesAutoresizingMaskIntoConstraints = false
             worldViewer.addSubview(effect)
             canvasHUDs.append(effect)
@@ -921,8 +854,8 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
         saveSceneButton?.isEnabled = sceneSupported && pendingScene == nil
         loadSceneButton?.isEnabled = sceneSupported && pendingScene == nil
         if sceneStatusRender == nil {
-            sceneStatus.stringValue = sceneSupported ? L("Scene settings only — not a checkpoint", "장면 설정만 저장합니다 — 체크포인트 아님")
-                : L("Scene files need a compatible connected backend", "장면 파일은 연결된 호환 백엔드가 필요합니다")
+            setStatus(sceneStatus, sceneSupported ? L("Scene settings only — not a checkpoint", "장면 설정만 저장합니다 — 체크포인트 아님")
+                : L("Scene files need a compatible connected backend", "장면 파일은 연결된 호환 백엔드가 필요합니다"))
         }
         if let p = pendingScene {
             if bridge?.connectionGeneration != p.generation || session.sessionID != p.sessionID || session.epoch != p.epoch || Date().timeIntervalSince(p.sentAt) > 10 {
@@ -932,7 +865,8 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
         }
         interactionPresentation.expire()
         let connection = workspace?.connection ?? .connecting
-        window?.subtitle = "\(connection.title) · \(viewState.phaseBadge.capitalized)"
+        let subtitle = "\(connection.title) · \(viewState.phaseBadge.capitalized)"
+        if let window, window.subtitle != subtitle { window.subtitle = subtitle }
         restartBackendButton.isHidden = service?.canRestart != true
         viewModeControl.setEnabled(bridge?.playerV5_4Available == true, forSegment: 1)
         let playerAvailable = bridge?.playerV5_4Available == true
@@ -1003,28 +937,28 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
 
         if viewState.mode == .participate {
             if playerInputAvailable {
-                playerInputStatusLabel.stringValue = worldViewer.participateInputEnabled
+                setStatus(playerInputStatusLabel, worldViewer.participateInputEnabled
                     ? L("Participant controls — CAPTURED · WASD move · mouse look · E interact · Esc release", "참여 조작 중 — WASD 이동 · 마우스로 둘러보기 · E 상호작용 · Esc 해제")
-                    : L("Participant controls — not captured · click the 3D view to move and look", "참여 조작 — 3D 화면을 클릭하면 WASD 이동과 마우스 시선 조작이 시작됩니다")
-                playerInputStatusLabel.textColor = worldViewer.participateInputEnabled ? .systemGreen : .secondaryLabelColor
+                    : L("Participant controls — not captured · click the 3D view to move and look", "참여 조작 — 3D 화면을 클릭하면 WASD 이동과 마우스 시선 조작이 시작됩니다"),
+                    worldViewer.participateInputEnabled ? .systemGreen : .secondaryLabelColor)
             } else {
-                playerInputStatusLabel.stringValue = L("Participant controls — backend has V5.4 body but not V5.5 player_input", "참여 조작 — 이 시뮬레이터 버전은 키보드 조작을 지원하지 않습니다")
-                playerInputStatusLabel.textColor = .systemOrange
+                setStatus(playerInputStatusLabel, L("Participant controls — backend has V5.4 body but not V5.5 player_input", "참여 조작 — 이 시뮬레이터 버전은 키보드 조작을 지원하지 않습니다"),
+                          .systemOrange)
             }
         } else {
             interactionPresentation.reset()
-            playerInputStatusLabel.stringValue = L("Participant controls — Observe mode; camera controls remain presentation-only", "참여 조작 — 관찰 모드입니다. 카메라는 보는 방향만 바꾸고 세계에는 영향을 주지 않습니다")
-            playerInputStatusLabel.textColor = .secondaryLabelColor
+            setStatus(playerInputStatusLabel, L("Participant controls — Observe mode; camera controls remain presentation-only", "참여 조작 — 관찰 모드입니다. 카메라는 보는 방향만 바꾸고 세계에는 영향을 주지 않습니다"),
+                      .secondaryLabelColor)
         }
         let interaction = bridge?.labStateFreshness().isFresh == true
             ? bridge?.latestLabState()?.interaction : nil
         syncCameraWithMode()
         refreshInteractionStatus(state: interaction)
-        viewModeControl.selectedSegment = segmentModes.firstIndex(of: viewState.displayedMode) ?? 0
-        viewStateLabel.stringValue = viewState.commonStatusLine
-        viewStateLabel.textColor = viewState.sessionPhase == .failed ? .systemRed : .labelColor
-        sessionStatusLabel.stringValue = viewState.sessionStatusLine
-        sessionStatusLabel.textColor = viewState.sessionPhase == .failed ? .systemRed : .labelColor
+        let segment = segmentModes.firstIndex(of: viewState.displayedMode) ?? 0
+        if viewModeControl.selectedSegment != segment { viewModeControl.selectedSegment = segment }
+        let phaseColor: NSColor = viewState.sessionPhase == .failed ? .systemRed : .labelColor
+        setStatus(viewStateLabel, viewState.commonStatusLine, phaseColor)
+        setStatus(sessionStatusLabel, viewState.sessionStatusLine, phaseColor)
         let paused = viewState.sessionPhase == .paused || locallyPaused
         show(runButton, title: paused ? L("Resume", "재개") : L("Pause", "일시 정지"),
              symbol: paused ? "play.fill" : "pause.fill")
@@ -1286,9 +1220,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
         if ack.id == lastFoodCommandID {
             lastFoodCommandID = nil
             foodStatusLabel.stringValue = ack.ok ? L("Placed", "놓았습니다")
-                : L("Not placed — ", "놓지 못함 — ") + ((ack.status == "rejected_capacity" || ack.message.hasPrefix("no free "))
-                    ? Self.slotBudgetText(shape: "food", total: bridge?.latestLabState()?.authoritativeSlotCapacity?["food"])
-                    : ack.message)
+                : L("Not placed — ", "놓지 못함 — ") + (capacityText(ack, shape: "food") ?? ack.message)
             foodStatusLabel.textColor = ack.ok ? .systemGreen : .systemRed
         }
         coordinator.noteLabAck(ack)
@@ -1317,11 +1249,9 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
                     viewState.selectObject(lastObjectCommandTarget)
                 }
             } else {
-                var message = ack.message.isEmpty ? L("command rejected", "명령 거절됨") : ack.message
-                if ack.status == "rejected_capacity" || ack.message.hasPrefix("no free ") {
-                    let shape = ack.message.split(separator: " ").dropFirst(2).first.map(String.init) ?? ""
-                    message = Self.slotBudgetText(shape: shape, total: bridge?.latestLabState()?.authoritativeSlotCapacity?[shape])
-                }
+                let shape = ack.message.split(separator: " ").dropFirst(2).first.map(String.init) ?? ""
+                let message = capacityText(ack, shape: shape)
+                    ?? (ack.message.isEmpty ? L("command rejected", "명령 거절됨") : ack.message)
                 worldObjectStatusLabel.stringValue = L("Object status — ERROR · ", "물체 상태 — 오류 · ") + message
                 worldObjectStatusLabel.textColor = .systemRed
             }
@@ -1388,18 +1318,20 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             backendDetail: backendDetail)
         workspace = snapshot
 
-        protocolLabel.stringValue = snapshot.connectionLine
+        let protocolColor: NSColor
         switch snapshot.connection {
-        case .live, .disabled: protocolLabel.textColor = .labelColor
-        case .backendDown: protocolLabel.textColor = .systemRed
-        case .connecting, .stale: protocolLabel.textColor = .systemOrange
+        case .live, .disabled: protocolColor = .labelColor
+        case .backendDown: protocolColor = .systemRed
+        case .connecting, .stale: protocolColor = .systemOrange
         }
-        recorderLabel.stringValue = snapshot.recording.line
+        setStatus(protocolLabel, snapshot.connectionLine, protocolColor)
+        let recorderColor: NSColor
         if case .failed = snapshot.recording {
-            recorderLabel.textColor = .systemRed
+            recorderColor = .systemRed
         } else {
-            recorderLabel.textColor = snapshot.recording.isActive ? .labelColor : .secondaryLabelColor
+            recorderColor = snapshot.recording.isActive ? .labelColor : .secondaryLabelColor
         }
+        setStatus(recorderLabel, snapshot.recording.line, recorderColor)
 
         let badge: String?
         switch snapshot.connection {
@@ -1411,7 +1343,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             badge = snapshot.connection.title
                 + (worldViewer.currentSnapshotSource == nil ? "" : L(" — showing the last known state", " — 마지막 상태를 보여주는 중"))
         }
-        canvasBadge.stringValue = badge ?? ""
+        setStatus(canvasBadge, badge ?? "")
         canvasStatusHUD?.isHidden = badge == nil && service?.canRestart != true
         worldViewer.setAccessibilityValue(badge ?? L("Live", "실시간"))
     }
@@ -1485,11 +1417,9 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
                         noteParticipantContact(snapshot)
                         let pickSuffix = lastPickSummary.isEmpty ? "" : " · \(lastPickSummary)"
                         let playerSuffix = snapshot.player == nil ? "" : L(" · participant body", " · 참여자 있음")
-                        setStatus(worldViewerStatusLabel, L("3D world — snapshot #\(snapshotID) · rev \(revision) · tick \(snapshot.simTick) · \(snapshot.objects.count) objects\(playerSuffix)\(pickSuffix)", "3D 화면 — 시각 \(snapshot.simTick) ms · 물체 \(snapshot.objects.count)개\(playerSuffix)\(pickSuffix)"))
-                        if worldViewerStatusLabel.textColor != (.secondaryLabelColor) { worldViewerStatusLabel.textColor = .secondaryLabelColor }
+                        setStatus(worldViewerStatusLabel, L("3D world — snapshot #\(snapshotID) · rev \(revision) · tick \(snapshot.simTick) · \(snapshot.objects.count) objects\(playerSuffix)\(pickSuffix)", "3D 화면 — 시각 \(snapshot.simTick) ms · 물체 \(snapshot.objects.count)개\(playerSuffix)\(pickSuffix)"), .secondaryLabelColor)
                     } else {
-                        setStatus(worldViewerStatusLabel, L("3D world — snapshot error: ", "3D 화면 — 화면 오류: ") + (snapshot.error ?? L("backend rejected request", "시뮬레이터가 요청을 거절함")))
-                        if worldViewerStatusLabel.textColor != (.systemRed) { worldViewerStatusLabel.textColor = .systemRed }
+                        setStatus(worldViewerStatusLabel, L("3D world — snapshot error: ", "3D 화면 — 화면 오류: ") + (snapshot.error ?? L("backend rejected request", "시뮬레이터가 요청을 거절함")), .systemRed)
                     }
                 } else {
                     let ownerChanged = lastViewerSessionID != nil &&
@@ -1500,10 +1430,10 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
                         lastViewerEpoch = nil
                     }
                     lastViewerConnectionGeneration = viewerGeneration
-                    worldViewerStatusLabel.stringValue = worldViewer.currentSnapshotSource == nil
+                    setStatus(worldViewerStatusLabel, worldViewer.currentSnapshotSource == nil
                         ? L("3D world — waiting for atomic backend snapshot…", "3D 화면 — 시뮬레이터 화면을 기다리는 중…")
-                        : L("3D world — old frame; controls wait for a fresh backend snapshot", "3D 화면 — 오래된 화면입니다. 새 화면이 오면 조작할 수 있습니다")
-                    if worldViewerStatusLabel.textColor != (.systemOrange) { worldViewerStatusLabel.textColor = .systemOrange }
+                        : L("3D world — old frame; controls wait for a fresh backend snapshot", "3D 화면 — 오래된 화면입니다. 새 화면이 오면 조작할 수 있습니다"),
+                        .systemOrange)
                 }
                 if let pick = bridge.latestRayPickResult() {
                     switch worldViewerPickDisposition(
@@ -1516,8 +1446,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
                     case .showError:
                         lastAppliedPickSeq = pick.seq
                         lastPickSummary = L("pick #\(pick.seq) error: ", "선택 오류: ") + (pick.error ?? L("rejected", "거절됨"))
-                        setStatus(worldViewerStatusLabel, "3D world — \(lastPickSummary)")
-                        if worldViewerStatusLabel.textColor != (.systemRed) { worldViewerStatusLabel.textColor = .systemRed }
+                        setStatus(worldViewerStatusLabel, "3D world — \(lastPickSummary)", .systemRed)
                     case .applySuccess:
                         lastAppliedPickSeq = pick.seq
                         worldViewer.apply(pickResult: pick)
@@ -1539,10 +1468,10 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             } else {
                 viewerFrameStale = false
                 clearWorldViewerSnapshotPresentation(resetIdentity: true)
-                worldViewerStatusLabel.stringValue = bridge.connected
+                setStatus(worldViewerStatusLabel, bridge.connected
                     ? L("3D world — unavailable: backend does not advertise world_render_snapshot + ray_pick", "3D 화면 — 이 시뮬레이터는 3D 화면을 지원하지 않습니다")
-                    : L("3D world — waiting for FlyGym connection…", "3D 화면 — 물리 시뮬레이터 연결을 기다리는 중…")
-                if worldViewerStatusLabel.textColor != (bridge.connected ? .systemOrange : .secondaryLabelColor) { worldViewerStatusLabel.textColor = bridge.connected ? .systemOrange : .secondaryLabelColor }
+                    : L("3D world — waiting for FlyGym connection…", "3D 화면 — 물리 시뮬레이터 연결을 기다리는 중…"),
+                    bridge.connected ? .systemOrange : .secondaryLabelColor)
                 // Preserve the V4 minimap when connected to an older backend.
                 if let objects = state?.authoritativeObjects {
                     arenaPlacement.worldObjects = objects
@@ -1588,9 +1517,7 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
                 let text = LabToy.eventLine(notice.event, notice.detail)
                     ?? (detail.isEmpty ? notice.event : "\(notice.event) — \(detail)")
                 noteLocal("event", text, kind: .physical, status: .event, tick: notice.detail?.simTickMS)
-                let s = session
-                recorder.mark(kind: "lab_event", detail: notice.recordDetail,
-                              sessionID: s.sessionID, epoch: s.epoch, simTick: s.simTick)
+                recorder.mark(kind: "lab_event", detail: notice.recordDetail, session: session)
             }
 
             if eyeCommandPendingID != nil {
@@ -1631,24 +1558,22 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
         activityCards.update(ActivityCardInput(telemetry: t, brainSimLoaded: coordinator.sim != nil))
         updateBrainObservation()
         let rows = timeline.recent(5).map(\.line)
-        timelineLabel.stringValue = rows.isEmpty
+        setStatus(timelineLabel, rows.isEmpty
             ? L("t\(session.simTick) · No commands yet — stimuli, markers and their ACKs appear here", "아직 명령이 없습니다 — 자극, 구간 표시와 그 결과가 여기에 나타납니다")
-            : rows.joined(separator: "\n")
-        responseLabel.stringValue = String(format: L(
+            : rows.joined(separator: "\n"))
+        setStatus(responseLabel, String(format: L(
             "body %.0f ms old · speed %.4f m/s · contact %.2f · eye sample t%d · loom L/R %.3f/%.3f · brain %.1f Hz",
             "몸 데이터 %.0f ms 전 · 속도 %.4f m/s · 발 닿음 %.2f · 눈 샘플 t%d · 다가옴 감지 L/R %.3f/%.3f · 뇌 활동 %.1f Hz"),
             max(0, t.bodyPacketAgeS * 1000), t.bodyVX, t.bodyContactMean,
-            t.bodyEyeSampleSimTick, t.loomL, t.loomR, t.ratePop)
-        if responseLabel.textColor != ((bridge?.bodyFreshness().isFresh == true) ? .secondaryLabelColor : .systemOrange) { responseLabel.textColor = (bridge?.bodyFreshness().isFresh == true) ? .secondaryLabelColor : .systemOrange }
+            t.bodyEyeSampleSimTick, t.loomL, t.loomR, t.ratePop),
+            bridge?.bodyFreshness().isFresh == true ? .secondaryLabelColor : .systemOrange)
 
         if let result = bridge?.latestPlayerInputResult(),
            result.seq == lastPlayerInputSeq {
             if result.ok {
-                setStatus(playerInputStatusLabel, L("Participant controls — input #\(result.seq) applied at tick \(result.appliedTick ?? result.requestedTick)", "참여 조작 — 입력 적용됨 (시각 \(result.appliedTick ?? result.requestedTick) ms)"))
-                if playerInputStatusLabel.textColor != (.systemGreen) { playerInputStatusLabel.textColor = .systemGreen }
+                setStatus(playerInputStatusLabel, L("Participant controls — input #\(result.seq) applied at tick \(result.appliedTick ?? result.requestedTick)", "참여 조작 — 입력 적용됨 (시각 \(result.appliedTick ?? result.requestedTick) ms)"), .systemGreen)
             } else {
-                setStatus(playerInputStatusLabel, L("Participant controls — input rejected: ", "참여 조작 — 입력 거절됨: ") + (result.error ?? result.status))
-                if playerInputStatusLabel.textColor != (.systemRed) { playerInputStatusLabel.textColor = .systemRed }
+                setStatus(playerInputStatusLabel, L("Participant controls — input rejected: ", "참여 조작 — 입력 거절됨: ") + (result.error ?? result.status), .systemRed)
             }
         }
 
@@ -1669,15 +1594,15 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             let nearest = t.bodyNearestFoodDistanceMm >= 0
                 ? String(format: "%.1f mm", t.bodyNearestFoodDistanceMm)
                 : L("none", "없음")
-            bodyTelemetryLabel.stringValue = String(format: L("Movement — speed %.4f m/s · turn %.2f rad/s · contact %.2f", "움직임 — 속도 %.4f m/s · 회전 %.2f rad/s · 발 닿음 %.2f"),
-                                                     t.bodyVX, t.bodyYawRate, t.bodyContactMean)
+            setStatus(bodyTelemetryLabel, String(format: L("Movement — speed %.4f m/s · turn %.2f rad/s · contact %.2f", "움직임 — 속도 %.4f m/s · 회전 %.2f rad/s · 발 닿음 %.2f"),
+                                                     t.bodyVX, t.bodyYawRate, t.bodyContactMean))
             let eating = t.bodyTasteSugar > 0
                 ? String(format: L("eating (sugar %.2f)", "먹는 중 (당 %.2f)"), t.bodyTasteSugar)
                 : L("not eating", "먹지 않음")
-            foodTelemetryLabel.stringValue = String(format: L("Food odor — left %.3f · right %.3f · nearest source: %@ · ORN %.1f/%.1f Hz\nTaste — %@ · sugar GRN %.1f Hz · MN9 %.1f Hz", "먹이 냄새 — 왼쪽 %.3f · 오른쪽 %.3f · 가장 가까운 먹이: %@ · 후각 뉴런 %.1f/%.1f Hz\n맛 — %@ · 당 미각 뉴런 %.1f Hz · MN9 %.1f Hz"),
+            setStatus(foodTelemetryLabel, String(format: L("Food odor — left %.3f · right %.3f · nearest source: %@ · ORN %.1f/%.1f Hz\nTaste — %@ · sugar GRN %.1f Hz · MN9 %.1f Hz", "먹이 냄새 — 왼쪽 %.3f · 오른쪽 %.3f · 가장 가까운 먹이: %@ · 후각 뉴런 %.1f/%.1f Hz\n맛 — %@ · 당 미각 뉴런 %.1f Hz · MN9 %.1f Hz"),
                                                      t.bodyOdorL, t.bodyOdorR, nearest,
                                                      t.rateFoodOdorL, t.rateFoodOdorR,
-                                                     eating, t.rateSugarGRN, t.rateMN9)
+                                                     eating, t.rateSugarGRN, t.rateMN9))
             visionGraph.append([t.bodyBrightnessL, t.bodyBrightnessR, t.bodyOccupancyL,
                                 t.bodyOccupancyR, t.bodyOpticExpansionL, t.bodyOpticExpansionR])
             let eyeSample: String
@@ -1688,12 +1613,12 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             } else {
                 eyeSample = L("raw-eye sample not rendered yet", "아직 눈 화면 없음")
             }
-            visionTelemetryLabel.stringValue = String(format: L("Vision — expansion L/R %.3f/%.3f · brightness L/R %.3f/%.3f · %@", "시각 — 커짐 L/R %.3f/%.3f · 밝기 L/R %.3f/%.3f · %@"),
+            setStatus(visionTelemetryLabel, String(format: L("Vision — expansion L/R %.3f/%.3f · brightness L/R %.3f/%.3f · %@", "시각 — 커짐 L/R %.3f/%.3f · 밝기 L/R %.3f/%.3f · %@"),
                                                        t.bodyOpticExpansionL, t.bodyOpticExpansionR,
-                                                       t.bodyBrightnessL, t.bodyBrightnessR, eyeSample)
+                                                       t.bodyBrightnessL, t.bodyBrightnessR, eyeSample))
         }
 
-        signalPathLabel.stringValue = LabStatusText.signalPath(t)
+        setStatus(signalPathLabel, LabStatusText.signalPath(t))
 
         recorder.append(t)
 
@@ -1760,8 +1685,8 @@ final class LabWindowController: NSWindowController, NSWindowDelegate {
             commandBits.append(L("queue ", "대기열 ") + "\(bridge.pendingLabDepth())")
             setStatus(commandDiagnosticsLabel, commandBits.joined(separator: "\n"))
         } else {
-            freshnessLabel.stringValue = L("Packets — body STALE · bridge disabled · environment STALE · bridge disabled",
-                                           "데이터 — 물리 시뮬레이터가 꺼져 있어 몸·환경 데이터가 없습니다")
+            setStatus(freshnessLabel, L("Packets — body STALE · bridge disabled · environment STALE · bridge disabled",
+                                        "데이터 — 물리 시뮬레이터가 꺼져 있어 몸·환경 데이터가 없습니다"))
             setStatus(remoteStateLabel, L("Environment — local brain/sensory controls are still available", "환경 — 시뮬레이터 없이도 뇌·감각 조작은 쓸 수 있습니다"))
             let sleeping = t.brainSleep
             setStatus(commandDiagnosticsLabel, L("Brain state — sleep ", "뇌 상태 — 잠 ") + onOff(sleeping)

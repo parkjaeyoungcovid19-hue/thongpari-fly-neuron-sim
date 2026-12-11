@@ -40,7 +40,7 @@ Swift sources live under `Sources/<area>/` (`App`, `Brain`, `Bridge`, `Lab`,
 | `App/Coordinator*.swift` | render-loop hub; session, Lab and neural operations in extensions |
 | `App/OverlayScene.swift`, `LabMenu.swift`, `AppDelegate.swift` | overlay, menus, timers and display switching |
 | `Lab/LabWindow*.swift` | window lifecycle/refresh, pages, actions and toolbar |
-| `Lab/LabArenaMap.swift`, `LabParticipantController.swift`, `LabStatusText.swift` | arena presentation, participant state/input and pure status text |
+| `Lab/LabArenaMap.swift`, `LabParticipantController.swift`, `LabStatusText.swift` | arena presentation, participant input (state lives on `LabWindowController`) and pure status text |
 | `World/WorldEdits.swift` | editor/setting/history owner lifecycles, shared ACK boundary and timeout rules |
 | `Bridge/EnvironmentProperty.swift`, `WireValues.swift` | strict capability/edit descriptors and lossy telemetry helpers |
 | `Lab/LabChrome.swift` | UI helpers and cached localization |

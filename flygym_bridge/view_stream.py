@@ -203,7 +203,7 @@ class ViewStream:
             self._next_render = now + 2.0
             return
         if camera["anchor"] == "participant_first":
-            _hide_participant_geom(model, scene, self._participant_geometry)
+            _hide_participant_geom(scene, self._participant_geometry)
         # Same cosmetic passes the passive viewer disabled on this machine.
         for flag in (mujoco.mjtRndFlag.mjRND_SHADOW,
                      mujoco.mjtRndFlag.mjRND_REFLECTION,
@@ -342,8 +342,8 @@ def _resolve_anchor(camera, anchors):
         return [float(fly[i]) + camera["offset_mm"][i] for i in range(3)], fwd
     player = anchors.get("participant")
     if anchor in ("participant_first", "participant_third") and player:
-        x, y, z, w = player["orientation_quat_xyzw"]
-        forward = [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)]
+        from player_body import quat_xyzw_forward
+        forward = quat_xyzw_forward(player["orientation_quat_xyzw"])
         n = math.sqrt(sum(v * v for v in forward)) or 1.0
         forward = [v / n for v in forward]
         p = player["position_mm"]
@@ -374,14 +374,13 @@ def _participant_geometry(model):
     return head, float(model.geom_size[head][0]) * 1.05 + 0.1, ids
 
 
-def _hide_participant_geom(model, scene, geometry=None):
+def _hide_participant_geom(scene, geometry):
     """Drop the participant's own head (sphere and face) from a first-person frame.
 
     The eye sits inside the head. Face parts lie on the head surface; the
     limbs and the toy gun lie farther out and stay visible when looking down.
     """
     import mujoco
-    geometry = geometry if geometry is not None else _participant_geometry(model)
     if geometry is None:
         return
     head, reach, ids = geometry

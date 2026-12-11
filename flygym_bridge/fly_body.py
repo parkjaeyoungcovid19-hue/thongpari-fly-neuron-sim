@@ -5,6 +5,7 @@ from protocol import BodyPacket
 from sandbox_models import style_arena
 from lab_world import LabWorld
 from vision_decoder import VisionLoomDetector
+from body import Body
 
 try:
     from neural_decoder import LocomotorCommand
@@ -12,39 +13,74 @@ except Exception:
     LocomotorCommand = None
 
 
-def _set_player_input_state(lab_world, player_input):
-    player = lab_world.player
-    if player_input.actor_id != player.actor_id:
-        raise ValueError("wrong player actor")
-    if not player.active:
-        raise RuntimeError("participant is not active")
-    return player.set_input_state(
-        move_axes=player_input.move_axes,
-        look_delta=player_input.look_delta,
-        held_actions=player_input.held_actions,
-    )
+class _LabBody(Body):
+    """LabWorld plumbing shared by the mock and real bodies.
+
+    Subclasses supply the interaction ray pick and the fly position that
+    world commands are placed relative to.
+    """
+    def _lab_ray_pick(self, origin, direction):
+        raise NotImplementedError
+
+    def _lab_fly_position_mm(self):
+        raise NotImplementedError
+
+    def apply_lab_command(self, command):
+        if command.op == "reset_body":
+            self.reset_body()
+            return {"reset_body": True}
+        if command.op == "set_player_active":
+            active = bool(float(command.args.get("value", command.args.get("active", 0.0))) >= 0.5)
+            return self.lab_world.set_player_active(active)
+        if command.op == "interaction":
+            self.lab_world._interaction_tick_ms = int(round(self.t * 1000.0))
+            return self.lab_world.apply_interaction(command, ray_pick=self._lab_ray_pick)
+        return self.lab_world.apply_command(command, fly_position_mm=self._lab_fly_position_mm())
+
+    def set_player_input(self, player_input):
+        player = self.lab_world.player
+        if player_input.actor_id != player.actor_id:
+            raise ValueError("wrong player actor")
+        if not player.active:
+            raise RuntimeError("participant is not active")
+        return player.set_input_state(
+            move_axes=player_input.move_axes,
+            look_delta=player_input.look_delta,
+            held_actions=player_input.held_actions,
+        )
+
+    def clear_player_input(self):
+        self.lab_world.player.clear_input_state(reset_look=False)
+
+    def drain_lab_events(self):
+        return self.lab_world.drain_events()
+
+    def _body_timing(self):
+        return {
+            "sim_time_s": self.t,
+            "wall_input_time_s": self.wall_elapsed_s,
+            "last_sim_dt_s": self.last_step_sim_dt,
+            "last_wall_dt_s": self.last_step_wall_dt,
+            "sim_per_wall": (self.t / self.wall_elapsed_s if self.wall_elapsed_s > 0.0 else 0.0),
+        }
+
+    def _world_render_state(self, fly_position_mm, fly_quat_xyzw):
+        render_player = getattr(self.lab_world, "render_player", None)
+        return {
+            "world_revision": int(self.lab_world.revision),
+            "fly": {
+                "id": "fly",
+                "position_mm": fly_position_mm,
+                "orientation_quat_xyzw": fly_quat_xyzw,
+            },
+            "objects": self.lab_world.render_objects(),
+            "projectiles": (self.lab_world.projectile_state()
+                            if hasattr(self.lab_world, "projectile_state") else []),
+            "player": None if render_player is None else render_player(),
+        }
 
 
-def _advance_player_input_motion(lab_world, sim_dt):
-    player = lab_world.player
-    pose = player.input_motion_pose(sim_dt)
-    if pose is None:
-        return False
-    lab_world.set_player_pose(
-        position_mm=pose["position_mm"],
-        orientation_quat_xyzw=pose["orientation_quat_xyzw"],
-    )
-    player.mark_input_pose_applied()
-    return True
-
-
-def _clear_player_input_state(lab_world):
-    lab_world.player.clear_input_state(reset_look=False)
-
-
-from body import Body
-
-class MockBody(Body):
+class MockBody(_LabBody):
     """Kinematic mock: no physics, deterministic-ish, bounded state."""
     def __init__(self):
         self.physics_timestep_s = 0.001
@@ -152,27 +188,20 @@ class MockBody(Body):
                           position_x_mm=self.x * 1000.0, position_y_mm=self.y * 1000.0,
                           heading_rad=math.atan2(math.sin(self.heading), math.cos(self.heading)))
 
-    def apply_lab_command(self, command):
-        if command.op == "reset_body":
-            self.reset_body()
-            return {"reset_body": True}
-        if command.op == "set_player_active":
-            active = bool(float(command.args.get("value", command.args.get("active", 0.0))) >= 0.5)
-            return self.lab_world.set_player_active(active)
-        if command.op == "interaction":
-            self.lab_world._interaction_tick_ms = int(round(self.t * 1000.0))
-            return self.lab_world.apply_interaction(command, ray_pick=self._interaction_ray_pick)
-        return self.lab_world.apply_command(
-            command, fly_position_mm=(self.x * 1000.0, self.y * 1000.0, 0.7))
-
-    def set_player_input(self, player_input):
-        return _set_player_input_state(self.lab_world, player_input)
+    def _lab_fly_position_mm(self):
+        return (self.x * 1000.0, self.y * 1000.0, 0.7)
 
     def advance_player_input(self, sim_dt):
-        return _advance_player_input_motion(self.lab_world, sim_dt)
-
-    def clear_player_input(self):
-        _clear_player_input_state(self.lab_world)
+        player = self.lab_world.player
+        pose = player.input_motion_pose(sim_dt)
+        if pose is None:
+            return False
+        self.lab_world.set_player_pose(
+            position_mm=pose["position_mm"],
+            orientation_quat_xyzw=pose["orientation_quat_xyzw"],
+        )
+        player.mark_input_pose_applied()
+        return True
 
     def reset_body(self):
         self.lab_world.release_interaction("body_reset")
@@ -196,30 +225,14 @@ class MockBody(Body):
     def lab_state(self):
         state = self.lab_world.state()
         state["t"] = self.t
-        state["body_timing"] = {
-            "sim_time_s": self.t,
-            "wall_input_time_s": self.wall_elapsed_s,
-            "last_sim_dt_s": self.last_step_sim_dt,
-            "last_wall_dt_s": self.last_step_wall_dt,
-            "sim_per_wall": (self.t / self.wall_elapsed_s if self.wall_elapsed_s > 0.0 else 0.0),
-        }
+        state["body_timing"] = self._body_timing()
         return state
 
     def world_render_state(self):
         half = self.heading * 0.5
-        render_player = getattr(self.lab_world, "render_player", None)
-        return {
-            "world_revision": int(self.lab_world.revision),
-            "fly": {
-                "id": "fly",
-                "position_mm": [float(self.x * 1000.0), float(self.y * 1000.0), 0.7],
-                "orientation_quat_xyzw": [0.0, 0.0, math.sin(half), math.cos(half)],
-            },
-            "objects": self.lab_world.render_objects(),
-            "projectiles": (self.lab_world.projectile_state()
-                            if hasattr(self.lab_world, "projectile_state") else []),
-            "player": None if render_player is None else render_player(),
-        }
+        return self._world_render_state(
+            [float(self.x * 1000.0), float(self.y * 1000.0), 0.7],
+            [0.0, 0.0, math.sin(half), math.cos(half)])
 
     def ray_pick(self, ray_origin_mm, ray_direction):
         """Mock compatibility path: read-only query with no synthetic hit claim."""
@@ -247,8 +260,7 @@ class MockBody(Body):
                     "point_mm": [origin[i] + direction[i] * distance for i in range(3)]}
         return best or {"hit": False}
 
-    def drain_lab_events(self):
-        return self.lab_world.drain_events()
+    _lab_ray_pick = _interaction_ray_pick
 
 
 # Leg order everywhere: legs_order == ('lf','lm','lh','rf','rm','rh')
@@ -351,7 +363,7 @@ class ControllerObservationReader:
         )
 
 
-class RealFlyBody(Body):
+class RealFlyBody(_LabBody):
     """Actual FlyGym 2.x NeuroMechFly + HybridTurningController + MuJoCo.
 
     Units are mm/s-era FlyGym (positions in mm). forward velocity is reported
@@ -618,11 +630,8 @@ class RealFlyBody(Body):
         return {k: v for k, v in mapping.items() if v is not None}
 
     def _heading(self):
-        fly_o = self.sim.world.fly_lookup['fly']
-        order = fly_o.get_bodysegs_order()
-        cls = type(fly_o).BODY_SEGMENT_CLASS
-        idx = order.index(cls('c_thorax'))
-        bid = self.sim._internal_bodyids_by_fly['fly'][idx]
+        # Same c_thorax body id, resolved once by the observation reader.
+        bid = self.controller_obs.thorax_body
         return self.sim.mj_data.xmat[bid].reshape(3, 3)[:, 0].copy()
 
     def _thorax_position(self):
@@ -646,19 +655,7 @@ class RealFlyBody(Body):
         # MuJoCo stores global body quaternion as wxyz; V5 wire contract is xyzw.
         quat_wxyz = [float(v) for v in self.sim.mj_data.xquat[bid]]
         quat = [quat_wxyz[1], quat_wxyz[2], quat_wxyz[3], quat_wxyz[0]]
-        render_player = getattr(self.lab_world, "render_player", None)
-        return {
-            "world_revision": int(self.lab_world.revision),
-            "fly": {
-                "id": "fly",
-                "position_mm": pos,
-                "orientation_quat_xyzw": quat,
-            },
-            "objects": self.lab_world.render_objects(),
-            "projectiles": (self.lab_world.projectile_state()
-                            if hasattr(self.lab_world, "projectile_state") else []),
-            "player": None if render_player is None else render_player(),
-        }
+        return self._world_render_state(pos, quat)
 
     def ray_pick(self, ray_origin_mm, ray_direction, *, exclude_player=False):
         """Intersect the live MuJoCo scene and return a stable semantic target."""
@@ -709,25 +706,11 @@ class RealFlyBody(Body):
             "geom_id": gid,
         }
 
-    def apply_lab_command(self, command):
-        if command.op == "reset_body":
-            self.reset_body()
-            return {"reset_body": True}
-        if command.op == "set_player_active":
-            active = bool(float(command.args.get("value", command.args.get("active", 0.0))) >= 0.5)
-            return self.lab_world.set_player_active(active)
-        if command.op == "interaction":
-            self.lab_world._interaction_tick_ms = int(round(self.t * 1000.0))
-            return self.lab_world.apply_interaction(
-                command, ray_pick=lambda origin, direction: self.ray_pick(
-                    origin, direction, exclude_player=True))
-        return self.lab_world.apply_command(command, fly_position_mm=self._thorax_position())
+    def _lab_ray_pick(self, origin, direction):
+        return self.ray_pick(origin, direction, exclude_player=True)
 
-    def set_player_input(self, player_input):
-        return _set_player_input_state(self.lab_world, player_input)
-
-    def clear_player_input(self):
-        _clear_player_input_state(self.lab_world)
+    def _lab_fly_position_mm(self):
+        return self._thorax_position()
 
     def reset_body(self):
         """Reset fly/controller and participant pose while preserving the lab world.
@@ -777,13 +760,7 @@ class RealFlyBody(Body):
         state = self.lab_world.state()
         state["t"] = self.t
         state["vision"] = dict(self.vision_state)
-        state["body_timing"] = {
-            "sim_time_s": self.t,
-            "wall_input_time_s": self.wall_elapsed_s,
-            "last_sim_dt_s": self.last_step_sim_dt,
-            "last_wall_dt_s": self.last_step_wall_dt,
-            "sim_per_wall": (self.t / self.wall_elapsed_s if self.wall_elapsed_s > 0.0 else 0.0),
-        }
+        state["body_timing"] = self._body_timing()
         state["controller"] = {
             "tempo_supported": bool(self.controller_tempo_supported),
             "tempo_applied": float(self.last_tempo),
@@ -791,9 +768,6 @@ class RealFlyBody(Body):
             "action_period_ms": float(self.controller_action_stride * self.sim.timestep * 1000.0),
         }
         return state
-
-    def drain_lab_events(self):
-        return self.lab_world.drain_events()
 
     def _step_substeps(self, cmd, n, wall_dt, tempo=1.0):
         np = self.np

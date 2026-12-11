@@ -136,6 +136,13 @@ final class ExperimentRecorder {
         lock.unlock()
     }
 
+    /// `mark` stamped with a session's identity and tick.
+    func mark(kind: String, detail: String, session s: LabSessionSnapshot,
+              requestedTick: Int? = nil, status: String? = nil) {
+        mark(kind: kind, detail: detail, sessionID: s.sessionID, epoch: s.epoch, simTick: s.simTick,
+             requestedTick: requestedTick, status: status)
+    }
+
     func mark(kind: String, detail: String, commandID: Int? = nil,
               sessionID: String? = nil, epoch: Int? = nil, simTick: Int? = nil,
               requestedTick: Int? = nil, appliedTick: Int? = nil,

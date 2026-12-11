@@ -188,8 +188,8 @@ func runWorldEditHistoryChecks(_ check: (String, Bool) -> Void, caps: Environmen
     var routed: [WorldEditHistory.Direction] = []
     window.worldHistory = { history }
     window.worldUndo = { routed.append($0) }
-    let undoItem = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-    let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+    let undoItem = NSMenuItem(title: "Undo", action: #selector(LabMainWindow.undo(_:)), keyEquivalent: "z")
+    let redoItem = NSMenuItem(title: "Redo", action: #selector(LabMainWindow.redo(_:)), keyEquivalent: "z")
     check("V6.6 Edit ▸ Undo is enabled and titled from the world history",
           window.validateMenuItem(undoItem) && undoItem.title == "Undo Rotate box" && !window.validateMenuItem(redoItem))
     window.undo(nil); window.redo(nil)

@@ -28,7 +28,6 @@ enum ObservationCapability {
     /// Simulated milliseconds retained per selection (≈2 s: room for a 0.5 s
     /// pre-event + 1 s post-event window later in V7.5).
     static let retainedTicks = 2048
-    static let tickMs = 1
 }
 
 enum ObservationSource: String, Codable { case exact, sampled }
@@ -165,6 +164,8 @@ struct ObservationRing {
     private(set) var gapTicks = 0
     private var bits: [UInt64]
     private var tickAt: [Int]
+    /// One tick's row, reused so `record` allocates nothing per tick.
+    private var scratch = [UInt64](repeating: 0, count: ObservationRing.words)
 
     init(capacity: Int = ObservationCapability.retainedTicks) {
         self.capacity = max(1, capacity)
@@ -185,8 +186,6 @@ struct ObservationRing {
         for i in tickAt.indices { tickAt[i] = -1 }
     }
 
-    func slot(of neuron: Int) -> Int? { slotOf[neuron] }
-
     /// Records one tick: `spiked` yields the selection slots that spiked.
     /// Ticks must arrive in order; a skipped tick is a gap, never zeros.
     mutating func record(tick: Int, spiked: (inout [UInt64]) -> Void) {
@@ -194,9 +193,9 @@ struct ObservationRing {
         if tick > lastTick + 1 { gapTicks += tick - lastTick - 1 }
         lastTick = tick
         let r = tick % capacity
-        var w = [UInt64](repeating: 0, count: Self.words)
-        spiked(&w)
-        for k in 0..<Self.words { bits[r * Self.words + k] = w[k] }
+        for k in 0..<Self.words { scratch[k] = 0 }
+        spiked(&scratch)
+        for k in 0..<Self.words { bits[r * Self.words + k] = scratch[k] }
         tickAt[r] = tick
     }
 
@@ -209,9 +208,9 @@ struct ObservationRing {
     }
 
     /// Exact count over `start...end` for the distinct `members`: one popcount
-    /// of the member mask per retained tick. Per-neuron counts on request.
-    func aggregate(members: [Int], start: Int, end: Int, perNeuron wantPer: Bool = false)
-        -> Result<(spikes: Int, observedTicks: Int, dropped: Int, perNeuron: [Int: Int]), ObservationError> {
+    /// of the member mask per retained tick.
+    func aggregate(members: [Int], start: Int, end: Int)
+        -> Result<(spikes: Int, observedTicks: Int, dropped: Int), ObservationError> {
         guard start <= end, start >= 1 else { return .failure(.invalidWindow(start: start, end: end)) }
         let distinct = Array(Set(members)).sorted()
         let missing = distinct.filter { slotOf[$0] == nil }
@@ -219,7 +218,6 @@ struct ObservationRing {
         var mask = [UInt64](repeating: 0, count: Self.words)
         for m in distinct { let s = slotOf[m]!; mask[s / 64] |= 1 << UInt64(s % 64) }
         var spikes = 0, observed = 0
-        var per: [Int: Int] = wantPer ? Dictionary(uniqueKeysWithValues: distinct.map { ($0, 0) }) : [:]
         // Only the retained span can hold ticks; skip the rest arithmetically.
         let lo = max(start, lastTick - capacity + 1, 1), hi = min(end, lastTick)
         if lo <= hi {
@@ -227,12 +225,9 @@ struct ObservationRing {
                 observed += 1
                 let base = (t % capacity) * Self.words
                 for k in 0..<Self.words { spikes += (bits[base + k] & mask[k]).nonzeroBitCount }
-                if wantPer {
-                    for m in distinct where spiked(slot: slotOf[m]!, at: t) { per[m, default: 0] += 1 }
-                }
             }
         }
-        return .success((spikes, observed, (end - start + 1) - observed, per))
+        return .success((spikes, observed, (end - start + 1) - observed))
     }
 }
 
@@ -266,6 +261,7 @@ final class NeuralObserver {
         self.rootIds = rootIds
         self.limit = min(limit, ObservationCapability.exactSelectionLimit)   // the ring row is 256 bits
         ring = ObservationRing(capacity: capacity)
+        retainedCapacity = ring.capacity
     }
 
     /// Validates a request. Duplicates collapse; order is kept. Returns the
@@ -297,10 +293,8 @@ final class NeuralObserver {
         info.firstTick = 1; info.lastTick = 0
     }
 
-    var isArmed: Bool { lock.lock(); defer { lock.unlock() }; return !info.neurons.isEmpty }
-
     /// Ticks the ring retains (V7.5 asks whether a window's ticks were evicted).
-    var retainedCapacity: Int { lock.lock(); defer { lock.unlock() }; return ring.capacity }
+    let retainedCapacity: Int
 
     /// One batch from the kernel: `rows` holds `count` rows of `rowWidth`
     /// bytes, row s being tick `firstTick + s`.
@@ -345,13 +339,6 @@ final class NeuralObserver {
                 spikeCount: a.spikes, observedTicks: a.observedTicks, droppedSamples: a.dropped,
                 source: .exact))
         }
-    }
-
-    /// Per-neuron exact counts over a window (same rules as `observe`).
-    func perNeuronCounts(start: Int, end: Int) -> [Int: Int] {
-        lock.lock(); defer { lock.unlock() }
-        guard case .success(let a) = ring.aggregate(members: ring.selection, start: start, end: end, perNeuron: true) else { return [:] }
-        return a.perNeuron
     }
 
     /// Exact raster: every selected-neuron spike in `start...end` still retained,

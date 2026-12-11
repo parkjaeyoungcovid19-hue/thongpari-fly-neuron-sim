@@ -24,8 +24,8 @@ func makeLabMainMenu() -> NSMenu {
         item(L("Quit Virtual Fly Lab", "Virtual Fly Lab 종료"), #selector(NSApplication.terminate(_:)), "q")
     ])
     submenu(L("Edit", "편집"), [
-        item(L("Undo", "실행 취소"), Selector(("undo:")), "z"),
-        item(L("Redo", "실행 복귀"), Selector(("redo:")), "z", [.command, .shift]),
+        item(L("Undo", "실행 취소"), #selector(LabMainWindow.undo(_:)), "z"),
+        item(L("Redo", "실행 복귀"), #selector(LabMainWindow.redo(_:)), "z", [.command, .shift]),
         .separator(),
         item(L("Cut", "오려두기"), #selector(NSText.cut(_:)), "x"),
         item(L("Copy", "복사하기"), #selector(NSText.copy(_:)), "c"),

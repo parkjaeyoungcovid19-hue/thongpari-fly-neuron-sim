@@ -5,12 +5,9 @@ import Cocoa
 // `stimulate`. Every lane shows its DISCRETE samples at their real ticks (dots and
 // held steps with visible gaps); nothing is interpolated, so a 5 Hz eye stays 5 Hz.
 
-/// What the panel shows: one event, the exact neurons selected, and its tick window.
+/// What the panel shows: one event.
 struct TraceSelection: Equatable {
     var eventID: String?
-    var neurons: [Int] = []
-    var groupIDs: [String] = []
-    var window: TickWindow?
 }
 
 /// Pure data behind the drawing (the diagnostics read it too).
@@ -303,9 +300,7 @@ final class TimelinePanel: NSStackView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        timer?.invalidate(); timer = nil
-        guard window != nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+        repoll(&timer, while: self) { [weak self] in self?.refresh() }
     }
 
     @objc private func pickerChanged() {
@@ -337,9 +332,6 @@ final class TimelinePanel: NSStackView {
         if wanted != selection.eventID { selection.eventID = wanted; exportMessage = nil }
         if let id = wanted, let i = ids.firstIndex(of: id) { if picker.indexOfSelectedItem != i { picker.selectItem(at: i) } }
         guard let w = currentWindow() else { view.snapshot = nil; exportButton.isEnabled = false; return }
-        let info = sim.observer.selection()
-        selection.neurons = info.neurons; selection.groupIDs = w.groups.map(\.groupID)
-        selection.window = w.appliedTick != nil ? TickWindow(start: w.baselineWindow?.start ?? 0, end: w.responseWindow?.end ?? 0) : nil
         view.snapshot = cache.snapshot(window: w, timeline: sim.timeline, observer: sim.observer)
         let message = exportMessage ?? view.snapshot?.note ?? ""
         warning.stringValue = message; warning.isHidden = message.isEmpty

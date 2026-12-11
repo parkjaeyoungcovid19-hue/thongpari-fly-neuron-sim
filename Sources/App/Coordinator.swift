@@ -99,11 +99,6 @@ final class Coordinator: NSObject, SCNSceneRendererDelegate {
         return actions
     }
 
-    /// UI/recorder view of the session. A deterministic session's tick is the
-    /// lockstep tick. An interactive session has no lockstep tick: LabSession
-    /// keeps only the tick it began at, so report the backend world clock (body
-    /// simulation time, the same clock as render snapshots and player-input
-    /// ticks) instead of that frozen start tick.
     private func addFlyNow() {
         let hw = bounds.width / 2 - 100, hh = bounds.height / 2 - 100
         let fly = Fly(at: CGPoint(x: rnd(-hw...hw), y: rnd(-hh...hh)))
@@ -224,13 +219,7 @@ final class Coordinator: NSObject, SCNSceneRendererDelegate {
     func prepareV4TimingTest(seed: UInt32) {
         simulationLock.lock()
         resetNeuralState(seed: seed)
-        loomOverride = 0
-        windowLoomL = 0; windowLoomR = 0
-        labWind = 0; labWindDirectionDeg = 0; labWindContinuous = false; labWindRemainingS = 0
-        labTouchDrive = 0; labTouchRemainingS = 0
-        labTemperatureC = 25; labTempoOverride = nil; labThermosensoryEnabled = false
-        clearLabSensoryReadouts()
-        sim?.clearModeledSensoryDrives()
+        resetModeledStimuliState()
         deterministicLatestSignals = BrainSignals()
         simulationLock.unlock()
         lock.lock()

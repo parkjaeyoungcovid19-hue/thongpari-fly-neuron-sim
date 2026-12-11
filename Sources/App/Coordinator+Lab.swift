@@ -67,8 +67,6 @@ extension Coordinator {
     func labResetBrain() {
         enqueueSimulation { c in
             c.resetNeuralState()
-            c.loomOverride = 0
-            c.windowLoomL = 0; c.windowLoomR = 0
             // Brain reset clears neural state, not the physical/environmental
             // experiment. Active wind/touch/temperature are re-applied on the
             // next render step from their preserved environment state.
@@ -77,19 +75,7 @@ extension Coordinator {
     }
 
     func labResetModeledStimuli() {
-        enqueueSimulation { c in
-            c.labWind = 0
-            c.labWindContinuous = false
-            c.labWindRemainingS = 0
-            c.labWindDirectionDeg = 0
-            c.labTemperatureC = 25
-            c.labTempoOverride = nil
-            c.labThermosensoryEnabled = false
-            c.clearLabSensoryReadouts()
-            c.labTouchDrive = 0
-            c.labTouchRemainingS = 0
-            c.sim?.clearModeledSensoryDrives()
-        }
+        enqueueSimulation { $0.resetModeledStimuliState() }
     }
 
     /// Read-only V7.3 brain selection: arms exact observation of the nearest
@@ -105,20 +91,20 @@ extension Coordinator {
         enqueueSimulation { c in c.sim?.clearObservation() }
     }
 
-    /// Exact observation of the current selection over the last `windowMs`
-    /// simulated ms, tagged with the Lab session. Any thread.
-    func brainObservation(windowMs: Int?) -> (ObservationSelectionInfo, NeuralObservation?)? {
+    /// Exact observations of the current selection, one per window (`nil` =
+    /// everything retained), from one selection read and tagged with the Lab
+    /// session. Any thread.
+    func brainObservations(windowsMs: [Int?]) -> (ObservationSelectionInfo, [NeuralObservation?])? {
         guard let sim else { return nil }
         let info = sim.observer.selection()
-        guard !info.isEmpty else { return (info, nil) }
-        let session = labSession.snapshot()
         let end = info.lastTick
-        let start = windowMs.map { max(1, end - $0 + 1) }
-        guard end >= 1 else { return (info, nil) }
-        let obs = try? sim.observer.observe(groupID: "selection-\(info.selectionID)", members: info.neurons,
-                                            start: start, end: end,
-                                            sessionID: session.sessionID, sessionEpoch: session.epoch).get()
-        return (info, obs)
+        guard !info.isEmpty, end >= 1 else { return (info, windowsMs.map { _ in nil }) }
+        let session = labSession.snapshot()
+        return (info, windowsMs.map { windowMs in
+            try? sim.observer.observe(groupID: "selection-\(info.selectionID)", members: info.neurons,
+                                      start: windowMs.map { max(1, end - $0 + 1) }, end: end,
+                                      sessionID: session.sessionID, sessionEpoch: session.epoch).get()
+        })
     }
 
     func labStimulatePopulation(_ role: String, strength: Float, durationMs: Int) {
@@ -168,6 +154,4 @@ extension Coordinator {
         if let first { t.flyState = String(describing: first.state) }
         lock.lock(); labSnapshot = t; lock.unlock()
     }
-
-    // a window appeared near the fly: a real looming object
 }

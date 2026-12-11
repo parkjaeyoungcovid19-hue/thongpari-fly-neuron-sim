@@ -250,59 +250,44 @@ struct FlyGymBodyPacket: Decodable {
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
-        let tRaw = (try? c.decodeIfPresent(Double.self, forKey: .t)) ?? 0
-        t = tRaw.isFinite ? max(0, tRaw) : 0
-        let simDtRaw = (try? c.decodeIfPresent(Double.self, forKey: .simDt)) ?? 0
-        simDt = simDtRaw.isFinite ? max(0, min(10, simDtRaw)) : 0
-        let wallDtRaw = (try? c.decodeIfPresent(Double.self, forKey: .wallDt)) ?? 0
-        wallDt = wallDtRaw.isFinite ? max(0, min(10, wallDtRaw)) : 0
-        let ratioRaw = (try? c.decodeIfPresent(Double.self, forKey: .simWallRatio)) ?? 0
-        simWallRatio = ratioRaw.isFinite ? max(0, min(1000, ratioRaw)) : 0
-        let ctlLRaw = (try? c.decodeIfPresent(Double.self, forKey: .controllerLeft)) ?? 0
-        controllerLeft = ctlLRaw.isFinite ? max(-2, min(2, ctlLRaw)) : 0
-        let ctlRRaw = (try? c.decodeIfPresent(Double.self, forKey: .controllerRight)) ?? 0
-        controllerRight = ctlRRaw.isFinite ? max(-2, min(2, ctlRRaw)) : 0
-        let windRaw = (try? c.decodeIfPresent(Double.self, forKey: .windStrength)) ?? 0
-        windStrength = windRaw.isFinite ? max(0, min(1, windRaw)) : 0
-        let windDirRaw = (try? c.decodeIfPresent(Double.self, forKey: .windDirectionDeg)) ?? 0
+        // Tolerant telemetry: a missing or mistyped number reads as `fallback`.
+        func num(_ k: Keys, _ fallback: Double = 0) -> Double { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? fallback }
+        func finite(_ v: Double, _ lo: Double, _ hi: Double) -> Double { v.isFinite ? max(lo, min(hi, v)) : 0 }
+        t = finite(num(.t), 0, .infinity)
+        simDt = finite(num(.simDt), 0, 10)
+        wallDt = finite(num(.wallDt), 0, 10)
+        simWallRatio = finite(num(.simWallRatio), 0, 1000)
+        controllerLeft = finite(num(.controllerLeft), -2, 2)
+        controllerRight = finite(num(.controllerRight), -2, 2)
+        windStrength = finite(num(.windStrength), 0, 1)
+        let windDirRaw = num(.windDirectionDeg)
         windDirectionDeg = windDirRaw.isFinite ? windDirRaw.truncatingRemainder(dividingBy: 360) : 0
         windSensory = (try? c.decodeIfPresent(Bool.self, forKey: .windSensory)) ?? false
-        let touchRaw = (try? c.decodeIfPresent(Double.self, forKey: .touchStrength)) ?? 0
-        touchStrength = touchRaw.isFinite ? max(0, min(1, touchRaw)) : 0
+        touchStrength = finite(num(.touchStrength), 0, 1)
         touchSensory = (try? c.decodeIfPresent(Bool.self, forKey: .touchSensory)) ?? false
-        let vxRaw = (try? c.decodeIfPresent(Double.self, forKey: .vx)) ?? 0
-        vx = min(2.0, max(-2.0, vxRaw))
-        let yawRaw = (try? c.decodeIfPresent(Double.self, forKey: .yawRate)) ?? 0
-        yawRate = min(20.0, max(-20.0, yawRaw))
+        vx = min(2.0, max(-2.0, num(.vx)))
+        yawRate = min(20.0, max(-20.0, num(.yawRate)))
         var cc = (try? c.decodeIfPresent([Double].self, forKey: .contacts)) ?? []
         cc = cc.map { unit($0) }
         while cc.count < 6 { cc.append(0) }
         contacts = Array(cc.prefix(6))
-        let l = (try? c.decodeIfPresent(Double.self, forKey: .leftContact)) ?? 0
-        leftContact = unit(l)
-        let rr = (try? c.decodeIfPresent(Double.self, forKey: .rightContact)) ?? 0
-        rightContact = unit(rr)
-        if let g = c.lossy(Double.self, forKey: .gaitPhase) {
-            gaitPhase = unit(g)
-        } else { gaitPhase = nil }
-        loomLeft = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .loomLeft)) ?? 0))
-        loomRight = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .loomRight)) ?? 0))
-        brightness = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .brightness)) ?? 0))
-        brightnessLeft = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .brightnessLeft)) ?? brightness))
-        brightnessRight = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .brightnessRight)) ?? brightness))
-        occupancyLeft = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .occupancyLeft)) ?? 0))
-        occupancyRight = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .occupancyRight)) ?? 0))
-        opticExpansionLeft = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .opticExpansionLeft)) ?? 0))
-        opticExpansionRight = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .opticExpansionRight)) ?? 0))
-        if let sample = c.lossy(Int.self, forKey: .eyeSampleSimTick) {
-            eyeSampleSimTick = max(0, sample)
-        } else {
-            eyeSampleSimTick = nil
-        }
-        flashLeft = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .flashLeft)) ?? 0))
-        flashRight = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .flashRight)) ?? 0))
-        odorLeft = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .odorLeft)) ?? 0))
-        odorRight = min(1.0, max(0.0, (try? c.decodeIfPresent(Double.self, forKey: .odorRight)) ?? 0))
+        leftContact = unit(num(.leftContact))
+        rightContact = unit(num(.rightContact))
+        gaitPhase = c.lossy(Double.self, forKey: .gaitPhase).map { unit($0) }
+        loomLeft = unit(num(.loomLeft))
+        loomRight = unit(num(.loomRight))
+        brightness = unit(num(.brightness))
+        brightnessLeft = unit(num(.brightnessLeft, brightness))
+        brightnessRight = unit(num(.brightnessRight, brightness))
+        occupancyLeft = unit(num(.occupancyLeft))
+        occupancyRight = unit(num(.occupancyRight))
+        opticExpansionLeft = unit(num(.opticExpansionLeft))
+        opticExpansionRight = unit(num(.opticExpansionRight))
+        eyeSampleSimTick = c.lossy(Int.self, forKey: .eyeSampleSimTick).map { max(0, $0) }
+        flashLeft = unit(num(.flashLeft))
+        flashRight = unit(num(.flashRight))
+        odorLeft = unit(num(.odorLeft))
+        odorRight = unit(num(.odorRight))
         if let sugar = try c.decodeIfPresent(Double.self, forKey: .tasteSugar) {
             guard sugar.isFinite, sugar >= 0, sugar <= 1 else {
                 throw DecodingError.dataCorruptedError(forKey: .tasteSugar, in: c,
@@ -314,13 +299,10 @@ struct FlyGymBodyPacket: Decodable {
            d.isFinite {
             nearestFoodDistanceMm = min(1_000_000.0, max(0.0, d))
         } else { nearestFoodDistanceMm = nil }
-        let xRaw = (try? c.decodeIfPresent(Double.self, forKey: .positionXmm)) ?? 0
-        positionXmm = xRaw.isFinite ? min(1_000_000.0, max(-1_000_000.0, xRaw)) : 0
-        let yRaw = (try? c.decodeIfPresent(Double.self, forKey: .positionYmm)) ?? 0
-        positionYmm = yRaw.isFinite ? min(1_000_000.0, max(-1_000_000.0, yRaw)) : 0
-        let headingRaw = (try? c.decodeIfPresent(Double.self, forKey: .headingRad)) ?? 0
-        headingRad = headingRaw.isFinite ? min(Double.pi, max(-Double.pi, headingRaw)) : 0
-        bearing = min(1.0, max(-1.0, (try? c.decodeIfPresent(Double.self, forKey: .bearing)) ?? 0))
+        positionXmm = finite(num(.positionXmm), -1_000_000.0, 1_000_000.0)
+        positionYmm = finite(num(.positionYmm), -1_000_000.0, 1_000_000.0)
+        headingRad = finite(num(.headingRad), -Double.pi, Double.pi)
+        bearing = min(1.0, max(-1.0, num(.bearing)))
     }
 }
 
@@ -534,20 +516,24 @@ enum FlyGymSensoryMap {
     /// Fresh real-body data is authoritative. The procedural desktop fly is only
     /// a fallback when body feedback is absent/stale; it is never blended into a
     /// live FlyGym experiment.
+    /// The body packet while younger than `maxAge`; stale or absent is nil.
+    private static func fresh(_ body: FlyGymBodyFeedback?, _ maxAge: TimeInterval) -> FlyGymBodyFeedback? {
+        guard let b = body, Date().timeIntervalSince(b.receivedAt) < maxAge else { return nil }
+        return b
+    }
     static func gaitDrive(procedural: Float, body: FlyGymBodyFeedback?, maxAge: TimeInterval = 0.5) -> Float {
-        guard let b = body, Date().timeIntervalSince(b.receivedAt) < maxAge else { return procedural }
+        guard let b = fresh(body, maxAge) else { return procedural }
         return bodyDrive(b)
     }
     static func gaitPhase(procedural: Float, body: FlyGymBodyFeedback?, maxAge: TimeInterval = 0.5) -> Float {
-        guard let b = body, let g = b.gaitPhase,
-              Date().timeIntervalSince(b.receivedAt) < maxAge else { return procedural }
+        guard let g = fresh(body, maxAge)?.gaitPhase else { return procedural }
         return Float(g)
     }
     /// FlyGym visual looming feeds ONLY the existing LC4/LPLC2 external input.
     /// The visual decoder on the Python side is a modeling assumption; escape
     /// still requires the real downstream connectome/GF to spike.
     static func looming(body: FlyGymBodyFeedback?, maxAge: TimeInterval = 0.5) -> (l: Float, r: Float) {
-        guard let b = body, Date().timeIntervalSince(b.receivedAt) < maxAge else { return (0, 0) }
+        guard let b = fresh(body, maxAge) else { return (0, 0) }
         return (Float(b.loomLeft), Float(b.loomRight))
     }
 
@@ -555,7 +541,7 @@ enum FlyGymSensoryMap {
     /// sensory-model scalars, not behavior commands.  The Coordinator maps them
     /// into real ORN_DM1/ORN_VA2 neurons; stale packets must clear the drive.
     static func foodOdor(body: FlyGymBodyFeedback?, maxAge: TimeInterval = 0.5) -> (l: Float, r: Float) {
-        guard let b = body, Date().timeIntervalSince(b.receivedAt) < maxAge else { return (0, 0) }
+        guard let b = fresh(body, maxAge) else { return (0, 0) }
         return (Float(b.odorLeft), Float(b.odorRight))
     }
 
@@ -563,14 +549,14 @@ enum FlyGymSensoryMap {
     /// GRNs only. Deliberately independent of `foodOdor`: odor never creates taste
     /// drive. Stale packets clear it, like odor.
     static func sugarTaste(body: FlyGymBodyFeedback?, maxAge: TimeInterval = 0.5) -> Float {
-        guard let b = body, Date().timeIntervalSince(b.receivedAt) < maxAge else { return 0 }
+        guard let b = fresh(body, maxAge) else { return 0 }
         return Float(b.tasteSugar)
     }
 
     /// Body heading is world-frame yaw from the real MuJoCo thorax. It is kept
     /// separate from `bearing`, which is strictly the visual occupancy bearing.
     static func heading(body: FlyGymBodyFeedback?, maxAge: TimeInterval = 0.5) -> Double? {
-        guard let b = body, Date().timeIntervalSince(b.receivedAt) < maxAge else { return nil }
+        guard let b = fresh(body, maxAge) else { return nil }
         return b.headingRad
     }
 }

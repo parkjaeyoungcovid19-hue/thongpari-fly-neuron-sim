@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
 from .platform_support import backend_environment, cache_directory
@@ -31,9 +32,9 @@ class Session:
             self.render_port = free_port()
         self.process = None
         self.socket = None
-        self.buffer = b""
+        self.buffer = bytearray()
         self.world, self.body, self.snapshot = {}, {}, {}
-        self.events, self.acks = [], []
+        self.events, self.acks = deque(maxlen=128), deque(maxlen=128)
         self.session_id = str(uuid.uuid4())
         self.seq, self.tick = 0, 0
         self.epoch = 1
@@ -123,25 +124,26 @@ class Session:
         )
 
     def receive(self):
-        while b"\n" not in self.buffer:
+        end = self.buffer.find(b"\n")
+        while end < 0:
             data = self.socket.recv(65536)
             if not data:
                 raise ConnectionError("backend disconnected")
+            start = len(self.buffer)
             self.buffer += data
             if len(self.buffer) > 8 * 1024 * 1024:
                 raise ValueError("backend packet exceeds size limit")
-        line, self.buffer = self.buffer.split(b"\n", 1)
-        packet = json.loads(line)
+            end = self.buffer.find(b"\n", start)
+        packet = json.loads(self.buffer[:end])
+        del self.buffer[:end + 1]
         if packet["type"] == "lab_state":
             self.world = packet.get("state", {})
             if packet.get("ack") is not None:
                 self.acks.append(packet)
-                self.acks = self.acks[-128:]
         elif packet["type"] == "body":
             self.body = packet
         elif packet["type"] == "lab_event":
             self.events.append(packet)
-            self.events = self.events[-128:]
         elif packet["type"] == "world_render_snapshot" and packet.get("ok"):
             self.snapshot = packet
         return packet

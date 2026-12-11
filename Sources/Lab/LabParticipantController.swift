@@ -1,22 +1,4 @@
 import Cocoa
-
-final class LabParticipantController {
-    let playerController = PlayerController()
-    var interactionPresentation = LabInteractionPresentation()
-    var playerCaptureArmed = false
-    var lastPlayerInputConnectionGeneration: UInt64?
-    var lastPlayerInputSeq: Int?
-    var playerInputReconcilePending = false
-    var gunCommandPending: (id: Int, equipped: Bool, sentAt: Date)?
-    var lastFireCommandID: Int?
-    var lastGunConnectionGeneration: UInt64?
-    var gunNote: (text: String, color: NSColor, until: Date)?
-    var participantCommandPending = ParticipantCommandPendingState()
-    var participantTouchingFly = false
-    var cameraBeforeParticipate: WorldViewerCameraMode?
-}
-
-import Cocoa
 import SceneKit
 
 extension LabWindowController {
@@ -34,10 +16,9 @@ extension LabWindowController {
             line += L(" · Third person: E grabs in the participant's forward direction",
                       " · 3인칭: E는 참여체 정면을 집습니다")
         }
-        interactionStatusLabel.stringValue = line
-        interactionStatusLabel.textColor = interactionPresentation.ignoredReason != nil
+        setStatus(interactionStatusLabel, line, interactionPresentation.ignoredReason != nil
             || interactionPresentation.rejection == nil
-            ? .secondaryLabelColor : .systemRed
+            ? .secondaryLabelColor : .systemRed)
     }
 
     private func showInteractionIgnored(_ reason: LabInteractionPresentation.IgnoredReason,
@@ -176,11 +157,10 @@ extension LabWindowController {
             line = L("BB gun — holstered · \(gunKey) equips", "비비탄총 — 내려놓음 · \(gunKey)로 들기")
         }
         if let note = gunNote { line += " · " + note.text }
-        gunStatusLabel.stringValue = line
-        gunStatusLabel.textColor = gunNote?.color
-            ?? (playerController.gunEquipped ? .labelColor : .secondaryLabelColor)
+        setStatus(gunStatusLabel, line, gunNote?.color
+            ?? (playerController.gunEquipped ? .labelColor : .secondaryLabelColor))
         let showHUD = participating && playerController.gunEquipped
-        gunHUDLabel.stringValue = L("Gun equipped · \(fireKey)/click fires", "총 장착 · \(fireKey)/클릭 발사")
+        setStatus(gunHUDLabel, L("Gun equipped · \(fireKey)/click fires", "총 장착 · \(fireKey)/클릭 발사"))
         gunHUD?.isHidden = !showHUD
     }
 

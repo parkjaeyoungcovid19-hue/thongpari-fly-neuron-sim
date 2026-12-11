@@ -182,6 +182,13 @@ def _constrained_step(sx, sy, constraints):
     return sx, sy, limited_by
 
 
+def _bounding_radius(obj):
+    """Bounding-sphere radius of a lab object (half-diagonal unless a sphere)."""
+    if obj.shape == "sphere":
+        return obj.size_mm[0] * 0.5
+    return math.sqrt(sum((v * 0.5) ** 2 for v in obj.size_mm))
+
+
 def participant_center(player):
     """Use immediate free-joint qpos at a same-boundary activation/pose write."""
     if player._bound:
@@ -190,7 +197,6 @@ def participant_center(player):
 
 
 from lab_types import (PHYSICAL)
-import sandbox_models as sm
 
 class WorldInteraction:
     def _interaction_event(self, name, **fields):
@@ -315,15 +321,12 @@ class WorldInteraction:
             # both bounding spheres plus 0.5 mm travel and the query horizon.
             # The filter is rebuilt before the held center travels 0.5 mm;
             # external object edits and approach motion invalidate the cache.
-            held_radius = (obj.size_mm[0] * 0.5 if obj.shape == "sphere" else
-                           math.sqrt(sum((v * 0.5) ** 2 for v in obj.size_mm)))
+            held_radius = _bounding_radius(obj)
             near = []
             for other in self.objects.values():
                 if other.object_id == held or other.shape == "food":
                     continue
-                radius = (other.size_mm[0] * 0.5 if other.shape == "sphere" else
-                          math.sqrt(sum((v * 0.5) ** 2 for v in other.size_mm)))
-                reach = held_radius + radius + 0.5 + self.interaction.distance_limit_mm
+                reach = held_radius + _bounding_radius(other) + 0.5 + self.interaction.distance_limit_mm
                 if math.dist(obj.position_mm, other.position_mm) <= reach:
                     near.extend((gid, "lab_object", other)
                                 for gid in self._object_solid_geoms(other))
@@ -414,27 +417,25 @@ class WorldInteraction:
         for index in watched:
             contact = contacts[index]
             g1, g2 = int(contact.geom1), int(contact.geom2)
-            if float(contact.dist) <= 0.0:
-                for bb_gid, other_gid in ((g1, g2), (g2, g1)):
-                    pellet = bb_by_geom.get(bb_gid)
-                    if pellet is None:
-                        continue
-                    segment = self._fly_contact_geoms.get(other_gid)
-                    object_id = object_by_geom.get(other_gid)
-                    if segment is not None and not pellet.hit_fly:
-                        import numpy as np
-                        force = np.zeros(6, dtype=float)
-                        mujoco.mj_contactForce(self.model, self.data, index, force)
-                        peak = max(0.0, float(force[0]))
-                        if pellet.id not in bb_fly_hits or peak > bb_fly_hits[pellet.id][2]:
-                            bb_fly_hits[pellet.id] = (pellet, segment, peak)
-                    elif object_id is not None and not pellet.hit_object:
-                        bb_object_hits[pellet.id] = (pellet, object_id)
+            # `watched` already holds only penetrating (dist <= 0) contacts.
+            for bb_gid, other_gid in ((g1, g2), (g2, g1)):
+                pellet = bb_by_geom.get(bb_gid)
+                if pellet is None:
+                    continue
+                segment = self._fly_contact_geoms.get(other_gid)
+                object_id = object_by_geom.get(other_gid)
+                if segment is not None and not pellet.hit_fly:
+                    force = np.zeros(6, dtype=float)
+                    mujoco.mj_contactForce(self.model, self.data, index, force)
+                    peak = max(0.0, float(force[0]))
+                    if pellet.id not in bb_fly_hits or peak > bb_fly_hits[pellet.id][2]:
+                        bb_fly_hits[pellet.id] = (pellet, segment, peak)
+                elif object_id is not None and not pellet.hit_object:
+                    bb_object_hits[pellet.id] = (pellet, object_id)
             for object_gid, fly_gid in ((g1, g2), (g2, g1)):
                 object_id = object_by_geom.get(object_gid)
                 segment = self._fly_contact_geoms.get(fly_gid)
-                if object_id is not None and segment is not None and float(contact.dist) <= 0.0:
-                    import numpy as np
+                if object_id is not None and segment is not None:
                     force = np.zeros(6, dtype=float)
                     mujoco.mj_contactForce(self.model, self.data, index, force)
                     key = (object_id, segment)
@@ -459,8 +460,11 @@ class WorldInteraction:
         if held_gids and self.interaction.previous_position is not None:
             previous = self.interaction.previous_distances or {}
             distances = self._carry_distances(held_gids, candidates)
+            kinds = {}
+            for gid, k, _ in candidates:
+                kinds.setdefault(gid, k)  # first match, as the old linear scan
             for (held_gid, other_gid), distance in distances.items():
-                kind = next(k for gid, k, _ in candidates if gid == other_gid)
+                kind = kinds[other_gid]
                 if (distance < -CARRY_PENETRATION_TOL_MM and
                         distance < previous.get((held_gid, other_gid), distance) - 1e-9):
                     blocked_kind = kind

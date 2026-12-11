@@ -444,6 +444,9 @@ final class MetalSim {
     private let extPtr: UnsafeMutablePointer<Float>
     private let spikeCountPtr, groupCountPtr, samplePtr, spikeListPtr: UnsafeMutablePointer<UInt32>
     private let gridN: MTLSize, tgUpdate: MTLSize, propGrid: MTLSize, tgProp: MTLSize
+    /// Kernel buffer bindings 0...15, in index order (bound once per batch).
+    private let batchBuffers: [MTLBuffer]
+    private var stepParams: [StepParams] = []   // reused per batch
 
     private var burstUntil = 0
     private var burstNext = 12_000
@@ -483,7 +486,7 @@ final class MetalSim {
     private var deferModeledRebuild = false
     private var modeledInputChanged = false
     private var modeledDrives: [ModeledSensoryChannel: ModeledDrive] = [:]
-    private var extDirty = Set<Int>()
+    private var extDirty: [Int] = []   // indices written since the last rebuild (repeats are harmless)
     private let stimLock = NSLock()
     /// Accepted `stimulate` calls since launch (never reset): an injection log
     /// counter, so "selection did not stimulate" is checkable.
@@ -623,6 +626,8 @@ final class MetalSim {
         groupOfBuf = gB; extInputBuf = eiB; excBuf = exB; inhBuf = inB; spikeListBuf = slB
         spikeCountBuf = scB; groupCountBuf = gcB; sampleBuf = smB
         observeSlotBuf = osB; observedBuf = obB
+        batchBuffers = [vB, rB, bB, kB, phB, gB, eiB, exB, inB, slB, scB, gcB, smB,
+                        shared.rowStart, shared.colIdx, shared.weightFx]
         memset(osB.contents(), 0xFF, osB.length)   // 0xFFFF = not observed
         extPtr = eiB.contents().bindMemory(to: Float.self, capacity: n)
         spikeCountPtr = scB.contents().bindMemory(to: UInt32.self, capacity: maxBatch)
@@ -796,13 +801,13 @@ final class MetalSim {
             guard let d = modeledDrives[channel] else { continue }
             for i in d.idx where i >= 0 && i < n {
                 extPtr[i] += d.strength
-                extDirty.insert(i)
+                extDirty.append(i)
             }
         }
         for s in activeStims {
             for i in s.idx where i >= 0 && i < n {
                 extPtr[i] += s.strength
-                extDirty.insert(i)
+                extDirty.append(i)
             }
         }
     }
@@ -832,7 +837,7 @@ final class MetalSim {
         var remaining = ms
         while remaining > 0 {
             // a sub-batch never crosses a stim expiry, so extInput is exact per step
-            let room = activeStims.map(\.untilMs).min().map { $0 - simMs - 1 } ?? Int.max
+            let room = activeStims.lazy.map(\.untilMs).min().map { $0 - simMs - 1 } ?? Int.max
             let k = min(remaining, maxBatch, max(1, room))
             runBatch(k)
             remaining -= k
@@ -855,7 +860,7 @@ final class MetalSim {
         // Per-step parameters. Everything here is CPU state (input levels are held
         // constant across a step() call, the arousal-burst schedule is seeded), so
         // the whole batch can be encoded before any of it runs.
-        var params = [StepParams](); params.reserveCapacity(k)
+        stepParams.removeAll(keepingCapacity: true)
         for s in 0..<k {
             simMs += 1
             if simMs >= burstNext {
@@ -866,7 +871,7 @@ final class MetalSim {
                     + Int(pcgDraw(seed, saltBurst, burstCounter) * Float(span))
             }
             let noise = (simMs < burstUntil ? p.pNoise * p.burstFactor : p.pNoise) * activityScale
-            params.append(StepParams(
+            stepParams.append(StepParams(
                 n: UInt32(n), slot: UInt32(s), stepIndex: UInt32(truncatingIfNeeded: simMs),
                 curSlot: UInt32((simMs - 1) % ringSlots),
                 inhSlot: UInt32((simMs - 1 + p.inhDelayMs) % ringSlots),
@@ -893,18 +898,15 @@ final class MetalSim {
               let enc = cb.makeComputeCommandEncoder() else { return }
         // Buffer bindings are encoder state and the two kernels use disjoint
         // indices, so everything but StepParams is bound once per batch.
-        for (i, b) in [vBuf, refrBuf, baselineBuf, inputKindBuf, phaseBuf, groupOfBuf,
-                       extInputBuf, excBuf, inhBuf, spikeListBuf, spikeCountBuf,
-                       groupCountBuf, sampleBuf, shared.rowStart, shared.colIdx,
-                       shared.weightFx].enumerated() {
-            enc.setBuffer(b, offset: 0, index: i)
-        }
+        for (i, b) in batchBuffers.enumerated() { enc.setBuffer(b, offset: 0, index: i) }
         enc.setBuffer(observeSlotBuf, offset: 0, index: 17)
         enc.setBuffer(observedBuf, offset: 0, index: 18)
         for s in 0..<k {
-            var sp = params[s]
-            let phase = (Int(sp.stepIndex) - 1) / tasteWindowMs & 1
-            enc.setBuffer(tasteReadout ? tasteGroupBuffers[phase] : groupOfBuf, offset: 0, index: 5)
+            var sp = stepParams[s]
+            if tasteReadout {   // otherwise index 5 stays bound to groupOfBuf from above
+                let phase = (Int(sp.stepIndex) - 1) / tasteWindowMs & 1
+                enc.setBuffer(tasteGroupBuffers[phase], offset: 0, index: 5)
+            }
             enc.setComputePipelineState(shared.update)
             enc.setBytes(&sp, length: MemoryLayout<StepParams>.stride, index: 16)
             enc.dispatchThreads(gridN, threadsPerThreadgroup: tgUpdate)
@@ -919,13 +921,14 @@ final class MetalSim {
         // ---- fold the per-step histograms into the rate EMAs ------------------
         let a = p.rateAlpha
         var bus: [(Int, Bool)] = []
+        if spikeBus != nil { bus.reserveCapacity(k * 12) }
         for s in 0..<k {
             let total = Int(spikeCountPtr[s])
             totalSpikes += total
             logSpikes += total
             let g = groupCountPtr + s * Group.slots
             if g[Int(Group.gf)] > 0 { gfLatch = true }
-            let tastePhase = tasteReadout ? ((Int(params[s].stepIndex) - 1) / tasteWindowMs) & 1 : -1
+            let tastePhase = tasteReadout ? ((Int(stepParams[s].stepIndex) - 1) / tasteWindowMs) & 1 : -1
             if tastePhase >= 0 {
                 tasteSpikes[tastePhase] += Int(g[Int(Group.taste)])
                 tasteSampledMs[tastePhase] += 1

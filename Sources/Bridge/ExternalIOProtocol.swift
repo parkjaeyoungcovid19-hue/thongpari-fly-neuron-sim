@@ -36,6 +36,10 @@
 //   * `receive_monotonic_time` is stamped by the host on receipt and is kept
 //     separate from the peer's `source_tick`/`timebase`; a peer-supplied value
 //     is ignored.
+//   * Timebase units (V8.5): `sim_tick` = host sim ticks (1 ms each). `wall_clock` =
+//     integer milliseconds on the PEER's own clock; the host never reads them as sim
+//     ticks and uses only `valid_until - source_tick` (validity, ms) added to its own
+//     `receive_monotonic_time` for expiry. Deterministic runs admit lockstep modules only.
 //   * Future action kinds extend through the descriptor's typed channel schema
 //     (kind/unit/axis/range/choices), never through new Swift enums per module.
 import Foundation
@@ -471,7 +475,7 @@ struct ExternalIOObservationFrame: Equatable {
     let timebase: ExternalIOTimebase
     /// Host-stamped on receipt; never taken from the peer.
     let receiveMonotonicTime: Double
-    let validUntil: Int                // in `timebase` units, >= source_tick
+    let validUntil: Int                // in `timebase` units (wall_clock: peer ms, only the validity span is used), >= source_tick
     let sourceTimeSeconds: Double?     // optional telemetry
     let channels: [ExternalIOChannelValue]
     let frame: ExternalIOFrameReference?

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "external-io.schema.json",
   "title": "external_io.v1",
-  "description": "Language-neutral contract for SiliconFly external input/output modules. Mirrors Sources/Bridge/ExternalIOProtocol.swift. Beyond JSON Schema the host also enforces: values inside the channel's declared min/max and length, units equal to the declared unit, channel ids declared by the descriptor, frame dims/bytes within descriptor budgets, byte_length == width*height*bytes_per_pixel (gray8=1, rgba8=4), auxiliary modules declare no actions, lockstep modules use the sim_tick timebase, expires_tick >= neural_tick, valid_until >= source_tick, and required capabilities must be implemented by the host. receive_monotonic_time is host-stamped and ignored if a peer sends it. Unknown extra keys are tolerated; unknown offered capabilities are ignored.",
+  "description": "Language-neutral contract for SiliconFly external input/output modules. Mirrors Sources/Bridge/ExternalIOProtocol.swift. Beyond JSON Schema the host also enforces: values inside the channel's declared min/max and length, units equal to the declared unit, channel ids declared by the descriptor, frame dims/bytes within descriptor budgets, byte_length == width*height*bytes_per_pixel (gray8=1, rgba8=4), auxiliary modules declare no actions, lockstep modules use the sim_tick timebase, expires_tick >= neural_tick, valid_until >= source_tick, and required capabilities must be implemented by the host. receive_monotonic_time is host-stamped and ignored if a peer sends it. V8.5 clock rules (host-side): the timebase of a frame must match the module's clock_mode (lockstep -> sim_tick, wall_clock -> wall_clock); for timebase wall_clock, source_tick and valid_until are integer milliseconds on the peer's own clock and are never read as sim ticks, only the span valid_until - source_tick is used, and the frame expires at the host's receive_monotonic_time plus that span (inclusive); deterministic runs admit only lockstep modules that declare observation channels or can own output, and a wall_clock module cannot use raw neural injection. Unknown extra keys are tolerated; unknown offered capabilities are ignored. V8.4 host-side meaning (not enforced by this schema): observation channel ids loom_left, loom_right, air_puff, touch, taste_sugar map to existing sensory inputs; inject_neuron + inject_strength are raw neural injection and require the offered capability raw_neural_injection; action channels named after non-body-side neural output fields (nervous, turn_bias, walk_drive, groom_drive, wing_drive, arousal, escape, backward) receive decoder output; any other channel is never mapped.",
   "oneOf": [
     {
       "$ref": "#/$defs/module_descriptor"
@@ -430,7 +430,8 @@
           "description": "host-stamped; peer value ignored"
         },
         "valid_until": {
-          "type": "integer"
+          "type": "integer",
+          "description": "in timebase units: sim ticks for sim_tick; for wall_clock, ms on the peer clock (only valid_until - source_tick is used, as host expiry = receive_monotonic_time + that span)"
         },
         "source_time_s": {
           "type": "number",

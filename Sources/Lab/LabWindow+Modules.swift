@@ -15,11 +15,21 @@ enum ExternalModulesText {
           "modules 폴더에서 찾은 JSON 설명 파일 목록입니다. 설명 파일은 데이터일 뿐이며 그 안의 내용은 실행되지 않습니다. 각 파일을 external_io.v1 계약으로 검사하고, 잘못되었거나 중복된 파일은 이유와 함께 표시합니다. 어떤 것도 외부로 보내지 않으며, 테스트용 loopback 모듈을 직접 연결하고 몸 출력을 가져가지 않는 한 파리는 기본 세계를 계속 사용합니다(가져가면 분리할 때까지 파리는 가만히 있습니다).")
     }
 
+    /// V8.5: the run's clock class and whether a deterministic start is possible with the attached peers.
+    static func clockLine(_ model: ExternalIOModuleListModel) -> String {
+        let head = L("Clock: ", "시계: ")
+        if model.runClock == "deterministic" { return head + L("deterministic (lockstep peers only)", "재현 가능 (lockstep peer만)") }
+        if model.deterministicBlockedBy.isEmpty { return head + L("interactive; deterministic start allowed (no wall_clock peer)", "인터랙티브; 재현 가능 세션 시작 가능 (wall_clock peer 없음)") }
+        let ids = model.deterministicBlockedBy.joined(separator: ", ")
+        return head + L("interactive; deterministic start blocked by wall_clock peer: ", "인터랙티브; 재현 가능 세션 시작 불가, wall_clock peer: ") + ids
+    }
+
     static func lines(_ model: ExternalIOModuleListModel) -> String {
         if model.modules.isEmpty && model.rejected.isEmpty {
             return L("No external modules installed.", "설치된 외부 모듈이 없습니다.")
         }
         var out: [String] = [L("Body output owner: ", "몸 출력 소유자: ") + model.outputOwner]
+        out.append(clockLine(model))
         if let f = model.failure { out.append(L("FAILED: ", "실패: ") + f) }
         for m in model.modules {
             out.append("\(m.title)  [\(m.moduleID) v\(m.version)]  \(m.attachMode) · \(m.clockMode) · \(m.lifecycle)" + (m.ownsOutput ? "  *output owner*" : ""))

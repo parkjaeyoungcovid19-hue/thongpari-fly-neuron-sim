@@ -5,6 +5,7 @@ extension Coordinator {
     /// Neural state plus the transient loom inputs that feed it.
     func resetNeuralState(seed: UInt32? = nil) {
         sim?.reset(seed: seed)
+        externalNeural.clearRuntime()
         signalBuilder.reset()
         msAccumulator = 0
         loomOverride = 0
@@ -134,10 +135,12 @@ extension Coordinator {
             windowLoomL = 0; windowLoomR = 0
         }
 
+        // V8.4: attached external modules feed these same inputs (max-merged; `.zero` with none attached).
+        let external = externalNeural.apply(to: sim)
         let flyGymLoom = FlyGymSensoryMap.looming(body: bodyFeedback, maxAge: bodyMaxAge)
-        sim.loomL = max(sensory.l, windowLoomL, flyGymLoom.l)
-        sim.loomR = max(sensory.r, windowLoomR, flyGymLoom.r)
-        sim.airPuff = max(sensory.puff, desktopInputs ? Float(typingLevel * 0.30) : 0)
+        sim.loomL = max(sensory.l, windowLoomL, flyGymLoom.l, external.loomLeft)
+        sim.loomR = max(sensory.r, windowLoomR, flyGymLoom.r, external.loomRight)
+        sim.airPuff = max(sensory.puff, desktopInputs ? Float(typingLevel * 0.30) : 0, external.airPuff)
 
         let odor = FlyGymSensoryMap.foodOdor(body: bodyFeedback, maxAge: bodyMaxAge)
         labOdorDriveL = SensoryModel.odorCurrent(odor.l, sensoryGate: sim.sensoryGate)
@@ -150,7 +153,7 @@ extension Coordinator {
             // sugar GRNs; odor has no path here. The readout tags the spare histogram
             // slot (sugar GRN / MN9 rates) without touching the dynamics.
             sim.tasteReadout = true
-            let sugar = FlyGymSensoryMap.sugarTaste(body: bodyFeedback, maxAge: bodyMaxAge)
+            let sugar = max(FlyGymSensoryMap.sugarTaste(body: bodyFeedback, maxAge: bodyMaxAge), external.tasteSugar)
             labTasteSugarDrive = SensoryModel.sugarTasteCurrent(sugar, sensoryGate: sim.sensoryGate)
             sim.setModeledSensoryDrive(.tasteSugar, indices: sim.sugarGRN, strength: labTasteSugarDrive)
 
@@ -173,7 +176,7 @@ extension Coordinator {
             sim.setModeledSensoryDrive(.windC, indices: sim.windC, strength: labWindCDrive)
             sim.setModeledSensoryDrive(.windE, indices: sim.windE, strength: labWindEDrive)
 
-            let touchDrive = SensoryModel.touch(sourceDrive: labTouchDrive,
+            let touchDrive = SensoryModel.touch(sourceDrive: max(labTouchDrive, external.touchDrive),
                                                 sensoryGate: sim.sensoryGate)
             sim.setModeledSensoryDrive(.touchGeneric, indices: sim.sens, strength: touchDrive)
         }
@@ -208,6 +211,7 @@ extension Coordinator {
 
         var s = signalBuilder.make(sim, dt: dt)
         sim.timeline.recordMotor(tick: sim.simMs, s)
+        externalNeural.deliverActions(signals: s, tick: sim.simMs)   // body-output owner only
         s.tempo = labTempoOverride ?? ambientTempo
         s.sleep = ambientSleepy
         return s

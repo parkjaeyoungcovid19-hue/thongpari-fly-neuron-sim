@@ -29,12 +29,17 @@ enum SensoryModel {
     static func backendState(_ fb: FlyGymBodyFeedback?) -> LabBackendSensoryState {
         guard let fb else { return LabBackendSensoryState() }
         let wind = fb.windSensory ? Float(min(1, max(0, fb.windStrength))) : 0
-        let touchStrength = min(1, max(0, fb.touchStrength))
-        let touch = (fb.touchSensory && touchStrength > 0)
-            ? (0.02 + 0.18 * Float(touchStrength)) : 0
+        let touch = fb.touchSensory ? touchSourceDrive(strength: fb.touchStrength) : 0
         return LabBackendSensoryState(wind: wind,
                                       windDirectionDeg: fb.windDirectionDeg,
                                       touchDrive: touch)
+    }
+
+    /// Touch strength 0..1 -> generic touch source drive (0 stays 0). Shared by the
+    /// FlyGym backend state and the V8.4 external-module adapter.
+    static func touchSourceDrive(strength: Double) -> Float {
+        let s = min(1, max(0, strength))
+        return s > 0 ? (0.02 + 0.18 * Float(s)) : 0
     }
 
     /// Food concentration -> ORN current. Bounded compressive V2 transform.

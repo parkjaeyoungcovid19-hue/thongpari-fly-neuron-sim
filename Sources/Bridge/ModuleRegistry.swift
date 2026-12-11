@@ -127,6 +127,9 @@ struct ExternalIOModuleListModel: Equatable {
     let rejected: [ExternalIORejectedModule]
     var outputOwner = "default_world"
     var failure: String?
+    /// V8.5: the run's clock class ("interactive" | "deterministic") and the wall_clock peers that block a deterministic start.
+    var runClock = "interactive"
+    var deterministicBlockedBy: [String] = []
 
     init(_ registry: ExternalIOModuleRegistry, session: ExternalIOSession? = nil) {
         func rows(_ list: [ExternalIOChannelSchema], _ dir: String) -> [ExternalIOChannelRow] {
@@ -154,7 +157,11 @@ struct ExternalIOModuleListModel: Equatable {
             return row
         }
         rejected = registry.rejected
-        if let session { outputOwner = session.owner.label; failure = session.failure }
+        if let session {
+            outputOwner = session.owner.label; failure = session.failure
+            let c = session.clockStatus()
+            runClock = c.runMode.rawValue; deterministicBlockedBy = c.wallClockPeers
+        }
     }
 
     private static func num(_ x: Double) -> String { x == x.rounded() && abs(x) < 1e9 ? String(Int(x)) : String(format: "%g", x) }

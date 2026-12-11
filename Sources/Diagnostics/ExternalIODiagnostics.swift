@@ -257,7 +257,7 @@ func runExternalIOTest() {
             let move = env.channels.first { $0.name == "move" }, heading = env.channels.first { $0.name == "heading?" }
             rcheck("view model: module row from descriptor", env.lifecycle == "validated" && env.attachMode == "external_environment" && env.clockMode == "lockstep" && env.version == "1.0.0")
             rcheck("view model: per-channel rows with direction, unit, axis, range, rate",
-                   env.channels.count == 4 && move == ExternalIOChannelRow(name: "move", direction: "out", kind: "continuous", unit: "normalized", axis: "forward", range: "-1...1 x2", rate: "30 Hz")
+                   env.channels.count == 13 && move == ExternalIOChannelRow(name: "move", direction: "out", kind: "continuous", unit: "normalized", axis: "forward", range: "-1...1 x2", rate: "30 Hz")
                    && heading?.direction == "in" && heading?.unit == "deg" && heading?.axis == "yaw" && heading?.range == "-180...180"
                    && env.channels.first { $0.name == "mode_switch" }?.range == "idle|go|stop")
         } else { rcheck("view model contains fixture.loopback", false) }
@@ -449,6 +449,9 @@ func runExternalIOTest() {
             scheck("session source opens no sockets and runs no code", banned.allSatisfy { !codeOnly.contains($0) })
         }
     } else { scheck("fixtures available for session tests", false) }
+
+    runExternalIONeuralChecks(suite, fixture: fixture)   // V8.4
+    runExternalIOClockChecks(suite, fixture: fixture)    // V8.5
 
     print(suite.failures == 0 ? "ALL EXTERNAL IO TESTS PASS" : "\(suite.failures) EXTERNAL IO TEST FAILURES")
     suite.finish()

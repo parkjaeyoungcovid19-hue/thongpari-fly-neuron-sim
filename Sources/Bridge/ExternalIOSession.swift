@@ -15,6 +15,13 @@
 //     the default world.
 //   * Lifecycle changes go through `ExternalIOLifecycle.canTransition`; an
 //     illegal transition returns an error and leaves the state unchanged.
+//   * V8.5 clock negotiation: the run is `.deterministic` (V4 `LabSessionMode`, tick-exact lockstep) or
+//     `.interactive`. Deterministic admits only `lockstep` peers. A "clocked peer" is a module that
+//     can influence the sim or body: it declares an observation channel or is external_environment
+//     (can own output). `enterRunMode(.deterministic)` is refused while a live (attached..draining)
+//     or output-owning wall_clock peer exists, and `attach` of a wall_clock peer is refused while the
+//     run is deterministic (`clock_mismatch`; nothing changes, never a silent downgrade). Interactive
+//     accepts both clock modes.
 //   * Nothing here opens a socket or runs code. With no module attached the
 //     owner is `.defaultWorld` and `defaultWorldWritesOutput` is true, so the
 //     existing FlyGym/local drive path is untouched.
@@ -27,6 +34,7 @@ struct ExternalIOSessionError: Error, Equatable, CustomStringConvertible {
         case unknownModule = "unknown_module", illegalTransition = "illegal_transition", outputOwned = "output_owned"
         case modeViolation = "mode_violation", notAttached = "not_attached", sessionFailed = "session_failed"
         case releaseFailed = "release_failed", notOwner = "not_owner", busy = "modules_active"
+        case clockMismatch = "clock_mismatch"
     }
     let code: Code
     let detail: String
@@ -39,6 +47,13 @@ enum ExternalIOOutputOwner: Equatable {
     var label: String { if case .module(let id) = self { return id }; return "default_world" }
 }
 
+/// V8.5 status for the World page: the run's clock class and the wall_clock peers that forbid a deterministic start.
+struct ExternalIOClockStatus: Equatable {
+    let runMode: LabSessionMode
+    let wallClockPeers: [String]
+    var deterministicAllowed: Bool { wallClockPeers.isEmpty }
+}
+
 final class ExternalIOSession {
     let registry: ExternalIOModuleRegistry
     /// Asks the peer to release body output; true = ACKed. The fixture loopback has no peer, so
@@ -49,6 +64,7 @@ final class ExternalIOSession {
     private var states: [String: ExternalIOLifecycle] = [:]
     private var _owner = ExternalIOOutputOwner.defaultWorld
     private var _failure: String?
+    private var _runMode = LabSessionMode.interactive
 
     init(registry: ExternalIOModuleRegistry) { self.registry = registry }
 
@@ -57,6 +73,38 @@ final class ExternalIOSession {
     var failure: String? { lock.lock(); defer { lock.unlock() }; return _failure }
     /// Hot-path check for the body-output producer: true unless an external module owns output.
     var defaultWorldWritesOutput: Bool { lock.lock(); defer { lock.unlock() }; return _owner == .defaultWorld }
+
+    /// Clock class of the run (V4 vocabulary). Interactive until `enterRunMode(.deterministic)` succeeds.
+    var runMode: LabSessionMode { lock.lock(); defer { lock.unlock() }; return _runMode }
+
+    /// Run clock class + the wall_clock peers (live or output-owning) that would block a deterministic start.
+    func clockStatus() -> ExternalIOClockStatus {
+        lock.lock(); defer { lock.unlock() }
+        return ExternalIOClockStatus(runMode: _runMode, wallClockPeers: wallClockPeersLocked())
+    }
+
+    /// Enter a run clock class. Deterministic is refused (`clock_mismatch`, nothing changed) while any clocked
+    /// wall_clock peer is live; interactive always succeeds. Called by the Coordinator at the V4 session begin.
+    func enterRunMode(_ mode: LabSessionMode) throws {
+        lock.lock(); defer { lock.unlock() }
+        let wall = wallClockPeersLocked()
+        if mode == .deterministic, !wall.isEmpty {
+            throw err(.clockMismatch, "deterministic run needs lockstep peers; wall_clock: \(wall.joined(separator: ", "))")
+        }
+        _runMode = mode
+    }
+
+    private static func isClockedPeer(_ d: ExternalIOModuleDescriptor) -> Bool {
+        !d.observations.isEmpty || d.attachMode == .externalEnvironment
+    }
+
+    private func wallClockPeersLocked() -> [String] {
+        registry.modules.filter { m in
+            let d = m.descriptor
+            let live = [.attached, .ready, .running, .draining].contains(stateLocked(d.moduleID) ?? .validated)
+            return d.clockMode == .wallClock && Self.isClockedPeer(d) && (live || _owner == .module(d.moduleID))
+        }.map { $0.descriptor.moduleID }.sorted()
+    }
 
     func lifecycle(_ id: String) -> ExternalIOLifecycle? { lock.lock(); defer { lock.unlock() }; return stateLocked(id) }
 
@@ -70,6 +118,10 @@ final class ExternalIOSession {
     private func moveLocked(_ id: String, to next: ExternalIOLifecycle) throws {
         guard let cur = stateLocked(id) else { throw err(.unknownModule, id) }
         guard cur.canTransition(to: next) else { throw err(.illegalTransition, "\(id): \(cur.rawValue) -> \(next.rawValue)") }
+        if next == .attached, _runMode == .deterministic, let d = registry.module(id)?.descriptor,
+           d.clockMode == .wallClock, Self.isClockedPeer(d) {
+            throw err(.clockMismatch, "\(id) is wall_clock; the run is deterministic (lockstep peers only)")
+        }
         states[id] = next
     }
 

@@ -64,6 +64,7 @@ extension Coordinator {
         simulationLock.lock()
         let tick = sim?.simMs ?? 0
         simulationLock.unlock()
+        try? externalIO.enterRunMode(.interactive)   // V8.5: interactive accepts every clock mode
         let start = labSession.beginNew(mode: .interactive, initialTick: tick)
         labSession.markInteractiveRunning(at: tick)
         guard sendSessionControl(bridge, action: "begin", snapshot: start, tick: tick, mode: .interactive) != nil else {
@@ -100,6 +101,8 @@ extension Coordinator {
     func startDeterministicSession() -> String? {
         guard let sim, let flyGym else { return "brain/FlyGym unavailable" }
         guard flyGym.deterministicV4Available else { return deterministicCapabilityDescription() }
+        // V8.5: deterministic admits lockstep peers only. Refused here, before any state changes.
+        do { try externalIO.enterRunMode(.deterministic) } catch { return "\(error)" }
 
         lock.lock()
         deterministicEnabled = true

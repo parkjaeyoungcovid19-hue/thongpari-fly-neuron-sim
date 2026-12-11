@@ -8,5 +8,5 @@
   "source_tick": 600,
   "timebase": "sim_tick",
   "valid_until": 620,
-  "channels": [{"channel_id": "ramp", "unit": "normalized", "values": [0.25]}]
+  "channels": [{"channel_id": "loom_left", "unit": "normalized", "values": [0.25]}]
 }

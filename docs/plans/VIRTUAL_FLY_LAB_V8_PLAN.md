@@ -1,6 +1,6 @@
 # Virtual Fly Lab V8 — 외부 입출력 모듈 장착 기반
 
-작성: 2026-09-13 · 상태: **V8.1–8.3 구현 / V8.4–8.7 PLANNED** (갱신 2026-10-12)
+작성: 2026-09-13 · 상태: **V8.1–8.5 구현 / V8.6–8.7 PLANNED** (갱신 2026-12-12)
 
 선행: **V7 완료 후에만 착수**. 병렬로 다음 버전 기능을 구현하거나 버전 순서를 바꾸지 않는다.
 
@@ -90,6 +90,8 @@ discovered→validated→attached→ready→running→draining→detached; failu
 
 **완료 출력:** 단순 host echo가 아닌 neural 경로 검증.
 
+**2026-12-12 구현:** [V8.4 보고서](../reports/V8_4_5_COMPLETION_REPORT.md). `ExternalIONeuralPath.swift`(감각 adapter + 출력 decoder), Coordinator 훅(`advanceNeuralQuantum`), `--externaliotest`의 V8.4 검사. 관측 채널은 기존 입력(loomL/loomR/airPuff/touch/taste)에만 연결하고 매핑 없는 채널은 `unmapped_channel`로 거절한다. raw injection은 기존 capability `raw_neural_injection`이 있을 때만 허용한다. wall_clock 프레임은 V8.5까지 거절한다.
+
 **다음 단계 진입 조건:** 이 출력의 정상 사례와 실패/무변경 사례를 확인하고 진행표의 `V8.4` 행에 증거를 남긴다. 검사 실패 시 같은 단계에서 원인을 수정한다.
 
 ### 8.5. clock 협상
@@ -97,6 +99,8 @@ discovered→validated→attached→ready→running→draining→detached; failu
 **할 일:** lockstep peer만 deterministic mode 허용. wall clock peer는 interactive 표시 및 source/receive 시간 분리한다.
 
 **완료 출력:** 지원 안 되는 deterministic 시작 거부.
+
+**2026-12-12 구현:** [V8.5 보고서](../reports/V8_4_5_COMPLETION_REPORT.md). `ExternalIOSession.enterRunMode`(V4 `LabSessionMode` 재사용): deterministic은 관측 채널이 있거나 몸 출력을 가질 수 있는 모듈이 모두 lockstep일 때만 시작할 수 있고, 아니면 `clock_mismatch`로 거절하며 상태는 바뀌지 않는다. deterministic 중 wall_clock attach도 같은 코드로 거절한다. interactive의 wall_clock 프레임은 peer source time(peer 시계 ms)과 호스트 `receive_monotonic_time`을 따로 기록하고, 만료는 receive 시간 + 선언한 유효 기간(`valid_until - source_tick`)이다. World 페이지에 clock 상태 줄을 추가했다.
 
 **다음 단계 진입 조건:** 이 출력의 정상 사례와 실패/무변경 사례를 확인하고 진행표의 `V8.5` 행에 증거를 남긴다. 검사 실패 시 같은 단계에서 원인을 수정한다.
 

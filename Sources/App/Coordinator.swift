@@ -37,7 +37,9 @@ final class Coordinator: NSObject, SCNSceneRendererDelegate {
     let sim: MetalSim?
     var flyGym: FlyGymBridge?
     /// V8.3 output-ownership boundary (shared module registry). Default owner = default world.
-    let externalIO = ExternalIOSession(registry: ExternalIOModuleRegistry())
+    let externalIO: ExternalIOSession
+    /// V8.4 round trip: attached module observations -> existing sim inputs; decoder output -> action frames.
+    let externalNeural: ExternalIONeuralPath
     private let fpsLog = ProcessInfo.processInfo.environment["DESKTOPFLY_FPS"] != nil
     private var fpsFrames = 0
     private var fpsWindowStart: TimeInterval = 0
@@ -74,10 +76,13 @@ final class Coordinator: NSObject, SCNSceneRendererDelegate {
     var labSnapshot = LabTelemetry()
     private(set) var lastFlyPos = CGPoint.zero
 
-    init(bounds: CGSize, sim: MetalSim?) {
+    init(bounds: CGSize, sim: MetalSim?, externalIO session: ExternalIOSession? = nil) {
         self.bounds = bounds
         self.sim = sim
         self.scene = buildScene(bounds: bounds)
+        let io = session ?? ExternalIOSession(registry: ExternalIOModuleRegistry())
+        self.externalIO = io
+        self.externalNeural = ExternalIONeuralPath(session: io)
         super.init()
         enqueue { $0.addFlyNow() }
     }
@@ -234,6 +239,14 @@ final class Coordinator: NSObject, SCNSceneRendererDelegate {
     }
 
     #if DIAGNOSTICS
+    /// V8.4 headless quantum: the production neural step with no desktop/body input, `ticks` exact.
+    func advanceExternalIOQuantumForTesting(ticks: Int) -> BrainSignals? {
+        simulationLock.lock(); defer { simulationLock.unlock() }
+        return advanceNeuralQuantum(first: nil, bodyFeedback: nil, mouse: nil, dt: CGFloat(ticks) / 1000,
+                                    exactSteps: ticks, desktopInputs: false,
+                                    ambientSleepy: false, ambientTempo: 1, ambientActivity: 1)
+    }
+
     func advanceV4TimingQuantumForTesting(_ feedback: FlyGymBodyFeedback) -> BrainSignals? {
         simulationLock.lock(); defer { simulationLock.unlock() }
         let s = advanceNeuralQuantum(first: nil, bodyFeedback: feedback,
